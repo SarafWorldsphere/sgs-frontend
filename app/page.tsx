@@ -487,24 +487,6 @@ export default function Home() {
                 </label>
               )}
 
-              <label className="field-group">
-                <span>Language</span>
-                <span className="input-wrap">
-                  <select
-                    aria-label="Language"
-                    value={activeLanguage}
-                    disabled={isLoading || enabledLanguages.length < 2}
-                    onChange={(event) => setSelectedLanguage(event.target.value)}
-                  >
-                    {enabledLanguages.map((code) => (
-                      <option key={code} value={code}>
-                        {languageNames[code] ?? code}
-                      </option>
-                    ))}
-                  </select>
-                </span>
-              </label>
-
               <div className="field-group role-dropdown" ref={roleDropdownRef}>
                 <span>
                   Select Role <strong className="required-marker">*</strong>

@@ -8,43 +8,34 @@ const TENANT_HEADER = "x-saraswati-tenant-id";
 let pool: Pool | null = null;
 
 // Get or create the shared pool
+
 export function getPool(): Pool {
   if (!pool) {
-    const host = process.env.PGHOST;
-    const user = process.env.PGUSER;
-    const password = process.env.PGPASSWORD;
-    const database = process.env.PGDATABASE;
-    if (!host || !user || !password || !database) {
-      throw new Error("PGHOST, PGUSER, PGPASSWORD, and PGDATABASE are required.");
+    const connectionString = process.env.SARASWATI_DATABASE_URL;
+
+    if (!connectionString) {
+      throw new Error("SARASWATI_DATABASE_URL is not set.");
     }
 
     pool = new Pool({
-      host,
-      user,
-      password,
-      database,
-      port: parseInt(process.env.PGPORT || '5432'),
-      ssl: host === 'localhost' ? false : { rejectUnauthorized: false },
-      max: 20, // Maximum connections in the pool
-      idleTimeoutMillis: 30000, // Close idle connections after 30 seconds
-      connectionTimeoutMillis: 5000, // Timeout increased to 5 seconds for remote RDS
+      connectionString,
+      max: 20,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
     });
 
-    // Log pool events for debugging
-    pool.on('connect', () => {
-      console.log('🔌 New database connection established');
+    pool.on("connect", () => {
+      console.log("New database connection established");
     });
 
-    pool.on('remove', () => {
-      console.log('🔌 Database connection closed');
-    });
-
-    pool.on('error', (err) => {
-      console.error('⚠️ Database pool error:', err.message);
+    pool.on("error", (err) => {
+      console.error("Database pool error:", err.message);
     });
   }
+
   return pool;
 }
+
 
 // Close the pool (call this when the app shuts down)
 export async function closePool(): Promise<void> {
