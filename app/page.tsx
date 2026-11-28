@@ -5,7 +5,6 @@ import { signIn } from "next-auth/react";
 import { useSchool } from "@saraswati/tenant-kit";
 import { getDashboardUrl, getAllRoles } from '@/lib/role-mapping';
 import { LoginSurface } from "./layouts";
-
 const LOGIN_ROLE_FEATURES: Record<string, string> = {
   "School Admin": "admin",
   Headmaster: "headmaster",
@@ -423,6 +422,11 @@ export default function Home() {
                   onClick={() => {
                     setLoginMethod("email");
                     setMessage("");
+		    setSelectedRole("Select your role");
+  		    setIsRoleOpen(false);
+  		    setMessage("");
+  		    setEmail("");
+  		    setPhone("");
                   }}
                 >
                   <MailIcon />
@@ -436,7 +440,11 @@ export default function Home() {
                   disabled={isLoading}
                   onClick={() => {
                     setLoginMethod("phone");
+                    setSelectedRole("Select your role");
+  		    setIsRoleOpen(false);
                     setMessage("");
+                    setEmail("");
+                    setPhone("");
                   }}
                 >
                   <PhoneIcon />
