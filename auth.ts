@@ -1,6 +1,8 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
+import { randomInt } from "node:crypto";
+import type { LoginAudit } from "@/lib/login-activity";
 import { withClient } from "@/lib/db";
 import { getRoleMapping } from "@/lib/role-mapping";
 import { studentAccessSql } from "@/lib/student-identifiers";
@@ -116,18 +118,27 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 
       return isVerified && email.endsWith("@gmail.com");
     },
-    jwt({ token, user }) {
+    jwt({ token, user, account, profile }) {
       if (user) {
         const phoneUser = user as typeof user & { phone?: string; role?: string };
         token.phone = phoneUser.phone;
         token.role = phoneUser.role;
       }
+      if (user && account) {
+        delete token.loginAudit;
+        if (account.provider === "phone-otp" ||
+            (account.provider === "google" && profile?.email_verified === true)) {
+          const signedInAt = new Date().toISOString().replace("Z", String(randomInt(1000)).padStart(3, "0") + "Z");
+          token.loginAudit = { method: account.provider, signedInAt } satisfies LoginAudit;
+        }
+      }
       return token;
     },
     session({ session, token }) {
-      const sessionUser = session.user as typeof session.user & { phone?: string; role?: string };
+      const sessionUser = session.user as typeof session.user & { phone?: string; role?: string; loginAudit?: LoginAudit };
       sessionUser.phone = typeof token.phone === "string" ? token.phone : undefined;
       sessionUser.role = typeof token.role === "string" ? token.role : undefined;
+      sessionUser.loginAudit = token.loginAudit as LoginAudit | undefined;
       return session;
     },
     authorized({ auth: session, request }) {

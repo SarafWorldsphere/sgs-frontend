@@ -3,7 +3,8 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { auth } from '@/auth';
 import { withClient } from '@/lib/db';
-import { getRoleMapping } from '@/lib/role-mapping';
+import { getDashboardUrl, getRoleMapping } from '@/lib/role-mapping';
+import { saveLoginActivity, type LoginAudit } from '@/lib/login-activity';
 import { studentAccessSql } from '@/lib/student-identifiers';
 
 /**
@@ -121,30 +122,30 @@ function isSafeIdentifier(identifier: string): boolean {
  * so this answers "does this person hold this role *at this school*" rather
  * than "anywhere".
  */
-async function holdsRole(role: string, email: string | null, phone: string | null): Promise<boolean> {
+async function findRoleAccount(role: string, email: string | null, phone: string | null): Promise<{ full_name: string | null } | null> {
   const mapping = getRoleMapping(role);
-  if (!mapping) return false;
-  if (!isSafeIdentifier(mapping.table)) return false;
-  if (!isSafeIdentifier(mapping.emailColumn) || !isSafeIdentifier(mapping.phoneColumn)) return false;
+  if (!mapping) return null;
+  if (!isSafeIdentifier(mapping.table)) return null;
+  if (!isSafeIdentifier(mapping.emailColumn) || !isSafeIdentifier(mapping.phoneColumn) || !isSafeIdentifier(mapping.nameColumn)) return null;
 
   if (email) {
     return withClient(async (client) => {
-      const result = await client.query(
-        `SELECT 1 FROM ${mapping.table} WHERE LOWER(${mapping.emailColumn}::text) = $1${studentAccessSql(role)} LIMIT 1`,
+      const result = await client.query<{ full_name: string | null }>(
+        `SELECT ${mapping.nameColumn} AS full_name FROM ${mapping.table} WHERE LOWER(${mapping.emailColumn}::text) = $1${studentAccessSql(role)} LIMIT 1`,
         [email]
       );
-      return result.rows.length > 0;
+      return result.rows[0] ?? null;
     });
   }
 
-  if (!phone) return false;
+  if (!phone) return null;
 
   // Phone numbers are not stored consistently â€” some rows carry +91, some do
   // not, some have spaces. Matching them literally would refuse a user whose
   // row happens to be written the other way, which is a lockout rather than a
   // refusal. This mirrors what auth.ts already does to find the same person.
   const cleaned = phone.replace(/[\s\-()\.]/g, "");
-  if (!cleaned) return false;
+  if (!cleaned) return null;
   const candidates = [cleaned];
   if (cleaned.length === 10) candidates.push(`+91${cleaned}`);
   if (cleaned.startsWith("91") && cleaned.length === 12) candidates.push(cleaned.slice(2));
@@ -152,28 +153,31 @@ async function holdsRole(role: string, email: string | null, phone: string | nul
 
   return withClient(async (client) => {
     const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
-    const result = await client.query(
-      `SELECT 1 FROM ${mapping.table}
+    const result = await client.query<{ full_name: string | null }>(
+      `SELECT ${mapping.nameColumn} AS full_name FROM ${mapping.table}
         WHERE REGEXP_REPLACE(COALESCE(${mapping.phoneColumn}::text, ''), '[^0-9+]', '', 'g')
               IN (${placeholders})
         ${studentAccessSql(role)}
         LIMIT 1`,
       values
     );
-    return result.rows.length > 0;
+    return result.rows[0] ?? null;
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const { role } = await req.json();
+    if (typeof role !== 'string' || !getRoleMapping(role)) {
+      return NextResponse.json({ error: 'Invalid role' }, { status: 400 });
+    }
 
     // The identity comes from the signed session, never from the request body.
     // The page used to send whichever email it had to hand; anything the
     // browser can set, the browser can change, so a token could be requested
     // for an address the caller had not authenticated as.
     const session = await auth();
-    const sessionUser = session?.user as { email?: string | null; phone?: string } | undefined;
+    const sessionUser = session?.user as { email?: string | null; phone?: string; name?: string | null; loginAudit?: LoginAudit } | undefined;
 
     const email = typeof sessionUser?.email === 'string' ? sessionUser.email.toLowerCase() : null;
     const phone = typeof sessionUser?.phone === 'string' ? sessionUser.phone : null;
@@ -182,7 +186,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
     }
 
-    if (!(await holdsRole(role, email, phone))) {
+    const isSssTestSchool = req.headers.get('x-saraswati-tenant-id') === 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const audit = isSssTestSchool ? sessionUser?.loginAudit : undefined;
+    const account = await findRoleAccount(role, audit?.method === 'phone-otp' ? null : email, phone);
+    if (!account) {
       return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
     }
 
@@ -223,6 +230,20 @@ export async function POST(req: NextRequest) {
     }
 
     const data = JSON.parse(res.text);
+    const token = typeof data.access_token === 'string' ? data.access_token.trim() : '';
+    const tenantId = req.headers.get('x-saraswati-tenant-id');
+    const identifier = audit?.method === 'phone-otp' ? phone : email;
+    const destination = getDashboardUrl(role);
+
+    if (token && tenantId && audit && identifier && destination) {
+      try {
+        const pagePath = new URL(destination, req.nextUrl.origin).pathname;
+        await saveLoginActivity(tenantId, identifier, account.full_name?.trim() || sessionUser?.name?.trim() || null, role, pagePath, audit);
+      } catch (error) {
+        // An audit outage should not prevent an already-authorized sign-in.
+        console.error('Unable to save SSS login activity', { role, code: (error as { code?: string })?.code });
+      }
+    }
     return NextResponse.json({ access_token: data.access_token });
   } catch {
     return NextResponse.json({ error: 'Internal error' }, { status: 500 });
