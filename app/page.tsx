@@ -202,7 +202,9 @@ export default function Home() {
     ? school.languages.enabled
     : [defaultLanguage];
   const languageNames = school.languages?.names ?? {};
+  const isSssTestSchool = school.tenantId === "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
   const roles = getAllRoles().filter((role) => {
+    if (isSssTestSchool && (role === "Student" || role === "Parent")) return false;
     const feature = LOGIN_ROLE_FEATURES[role];
     if (!feature) return false;
     return school.features?.[feature] !== false;
