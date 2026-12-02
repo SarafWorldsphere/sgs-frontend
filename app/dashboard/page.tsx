@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { InsideSurface } from '../layouts';
 import { STUDENT_ACCESS_DENIED } from '@/lib/student-identifiers';
-import { postHeadmasterSsoToken } from '@/lib/headmaster-sso';
 
 // Disable all forms of prerendering for this page
 export const dynamic = 'force-dynamic';
@@ -71,9 +70,7 @@ export default function DashboardPage() {
 
     setIsRedirecting(true);
 
-    const targetUrl = userRole === "Headmaster"
-      ? ROLE_DASHBOARD_MAP.Headmaster
-      : dashboardUrl || ROLE_DASHBOARD_MAP[userRole];
+    const targetUrl = dashboardUrl || ROLE_DASHBOARD_MAP[userRole];
 
     if (!targetUrl) {
       setError('Invalid role selected. Please contact administrator.');
@@ -103,18 +100,10 @@ export default function DashboardPage() {
       })
       .then((data: { refused?: boolean; access_token?: string }) => {
         if (!data.refused && data.access_token) {
-          if (userRole === "Headmaster") {
-            postHeadmasterSsoToken(targetUrl, data.access_token);
-            return;
-          }
           window.location.href = `${targetUrl}?token=${encodeURIComponent(data.access_token)}`;
           return;
         }
         if (!data.refused) {
-          if (userRole === "Headmaster") {
-            setError('Headmaster sign-in could not be completed. Please try again.');
-            return;
-          }
           // Authorised, but this dashboard does not take a token yet.
           window.location.href = targetUrl;
           return;

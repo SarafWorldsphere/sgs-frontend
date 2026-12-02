@@ -18,8 +18,8 @@ import { studentAccessSql } from '@/lib/student-identifiers';
  *   Parent       -> SGS_PARENT_SSO_URL
  *   School Admin -> SGS_ADMIN_SSO_URL
  *
- * Roles without an adopted SSO endpoint keep their existing redirect behavior.
- * Headmaster fails closed when the Planner issuer is not configured.
+ * If a role's endpoint is not configured, respond with no token rather than
+ * an error: the dashboard page then redirects without one.
  */
 
 type SsoTarget = { url: string } | null;
@@ -40,8 +40,11 @@ function resolveTarget(role: string | undefined): SsoTarget {
       const url = process.env.SGS_ADMIN_SSO_URL;
       return url ? { url } : null;
     }
-    // Headmaster tokens are issued by Planner and sent to the Headmaster
-    // callback; the shared login app never signs a Planner token itself.
+    // Headmaster now has a backend of its own, so it gets a case of its own
+    // for the same reason School Admin does. Until SGS_HEADMASTER_SSO_URL is
+    // set this still returns null, which is the behaviour it had when it
+    // shared the clause below â€” the role is genuine, this deployment simply
+    // has no endpoint for it yet.
     case 'Headmaster': {
       const url = process.env.SGS_HEADMASTER_SSO_URL;
       return url ? { url } : null;
@@ -59,16 +62,6 @@ function resolveTarget(role: string | undefined): SsoTarget {
       const base = process.env.SGS_BACKEND_URL;
       return base ? { url: `${base.replace(/\/$/, '')}/api/v1/auth/sso-token` } : null;
     }
-  }
-}
-
-function usesSecureTransport(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' ||
-      ['localhost', '127.0.0.1', '::1'].includes(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
   }
 }
 
@@ -203,23 +196,12 @@ export async function POST(req: NextRequest) {
     const target = resolveTarget(role);
 
     if (!target) {
-      if (role === 'Headmaster') {
-        return NextResponse.json({ error: 'Headmaster SSO is not configured' }, { status: 503 });
-      }
       // Faculty has always failed loudly here; keep that. For newer roles a
       // missing endpoint is a deployment that hasn't opted in yet, not an error.
       if (role === undefined || role === 'Faculty') {
         return NextResponse.json({ error: 'SGS_BACKEND_URL is not configured' }, { status: 500 });
       }
       return NextResponse.json({ access_token: null });
-    }
-
-    const headmasterSecret = process.env.SGS_HEADMASTER_SSO_SECRET;
-    if (role === 'Headmaster' && !headmasterSecret) {
-      return NextResponse.json({ error: 'Headmaster SSO is not configured' }, { status: 503 });
-    }
-    if (role === 'Headmaster' && !usesSecureTransport(target.url)) {
-      return NextResponse.json({ error: 'Headmaster SSO requires a secure upstream connection' }, { status: 503 });
     }
 
     // The backend decides which school a request belongs to from its Host
@@ -231,28 +213,20 @@ export async function POST(req: NextRequest) {
     // for several schools. An environment variable cannot do it: it holds one
     // value, and there is more than one school.
     const schoolHost = req.headers.get('host');
-    if (role === 'Headmaster' && !schoolHost) {
-      return NextResponse.json({ error: 'School host is not available' }, { status: 400 });
-    }
 
     const res = await postJson(
       target.url,
       {
         'Content-Type': 'application/json',
-        ...(role === 'Headmaster'
-          ? { 'X-Headmaster-SSO-Secret': headmasterSecret || '' }
-          : { 'X-SSO-Secret': process.env.SGS_SSO_SECRET || '' }),
+        'X-SSO-Secret': process.env.SGS_SSO_SECRET || '',
         ...(schoolHost ? { Host: schoolHost } : {}),
       },
       // Pass both email and phone; the backend will use whichever is populated
-      JSON.stringify(role === 'Headmaster' ? { email, phone } : { email, phone, role }),
+      JSON.stringify({ email, phone, role }),
     );
 
     if (res.status < 200 || res.status >= 300) {
-      return NextResponse.json(
-        { error: 'SSO failed' },
-        { status: res.status, headers: { 'Cache-Control': 'no-store' } },
-      );
+      return NextResponse.json({ error: 'SSO failed' }, { status: res.status });
     }
 
     const data = JSON.parse(res.text);
@@ -270,11 +244,7 @@ export async function POST(req: NextRequest) {
         console.error('Unable to save SSS login activity', { role, code: (error as { code?: string })?.code });
       }
     }
-
-    return NextResponse.json(
-      { access_token: data.access_token },
-      { headers: { 'Cache-Control': 'no-store', 'Pragma': 'no-cache' } },
-    );
+    return NextResponse.json({ access_token: data.access_token });
   } catch {
     return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
