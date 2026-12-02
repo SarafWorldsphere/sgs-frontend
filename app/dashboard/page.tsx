@@ -101,11 +101,29 @@ export default function DashboardPage() {
           return;
         }
 
-        if (!data.refused && data.access_token) {
-          window.location.href =
-            `${targetUrl}?token=${encodeURIComponent(data.access_token)}`;
-          return;
-        }
+       if (!data.refused && data.access_token) {
+  if (userRole === "School Admin") {
+    const handoffUrl = new URL('/api/auth/sso-handoff', targetUrl);
+
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = handoffUrl.toString();
+
+    const tokenInput = document.createElement('input');
+    tokenInput.type = 'hidden';
+    tokenInput.name = 'token';
+    tokenInput.value = data.access_token;
+
+    form.appendChild(tokenInput);
+    document.body.appendChild(form);
+    form.submit();
+    return;
+  }
+
+  window.location.href =
+    `${targetUrl}?token=${encodeURIComponent(data.access_token)}`;
+  return;
+}
         // isRedirecting deliberately stays true. It is a dependency of this
         // effect, so clearing it re-runs the effect, which asks again, is
         // refused again, and clears it again — an endless retry against
