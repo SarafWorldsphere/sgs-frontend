@@ -25,7 +25,7 @@ export function getPool(): Pool {
       database,
       port: parseInt(process.env.PGPORT || '5432'),
       ssl: host === 'localhost' ? false : { rejectUnauthorized: false },
-      max: 20, // Maximum connections in the pool
+      max: 5, // Keep this service's connection budget bounded on the shared database.
       idleTimeoutMillis: 30000, // Close idle connections after 30 seconds
       connectionTimeoutMillis: 5000, // Timeout increased to 5 seconds for remote RDS
     });

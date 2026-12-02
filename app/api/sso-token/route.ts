@@ -15,6 +15,7 @@ import { getRoleMapping } from '@/lib/role-mapping';
  *   Faculty      -> SGS_BACKEND_URL + /api/v1/auth/sso-token
  *   Parent       -> SGS_PARENT_SSO_URL
  *   School Admin -> SGS_ADMIN_SSO_URL
+ *   Headmaster   -> SGS_HEADMASTER_SSO_URL
  *
  * If a role's endpoint is not configured, respond with no token rather than
  * an error: the dashboard page then redirects without one.
@@ -204,25 +205,48 @@ export async function POST(req: NextRequest) {
     // for several schools. An environment variable cannot do it: it holds one
     // value, and there is more than one school.
     const schoolHost = req.headers.get('host');
+    const isHeadmaster = role === 'Headmaster';
+    const secretHeader = isHeadmaster
+      ? 'X-Headmaster-SSO-Secret'
+      : 'X-SSO-Secret';
+    const ssoSecret = isHeadmaster
+      ? process.env.SGS_HEADMASTER_SSO_SECRET || process.env.SGS_SSO_SECRET || ''
+      : process.env.SGS_SSO_SECRET || '';
 
     const res = await postJson(
       target.url,
       {
         'Content-Type': 'application/json',
-        'X-SSO-Secret': process.env.SGS_SSO_SECRET || '',
+        [secretHeader]: ssoSecret,
         ...(schoolHost ? { Host: schoolHost } : {}),
       },
       // Pass both email and phone; the backend will use whichever is populated
-      JSON.stringify({ email, phone, role }),
+      // The Headmaster issuer rejects unknown fields, so do not include role.
+      JSON.stringify(isHeadmaster ? { email, phone } : { email, phone, role }),
     );
 
     if (res.status < 200 || res.status >= 300) {
+      console.error('[api/sso-token] SSO backend rejected request', {
+        role,
+        status: res.status,
+      });
       return NextResponse.json({ error: 'SSO failed' }, { status: res.status });
     }
 
     const data = JSON.parse(res.text);
     return NextResponse.json({ access_token: data.access_token });
-  } catch {
+  } catch (error) {
+    const code =
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'string'
+        ? error.code
+        : undefined;
+    console.error('[api/sso-token] request failed', {
+      name: error instanceof Error ? error.name : 'UnknownError',
+      code,
+    });
     return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
 }

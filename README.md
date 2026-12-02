@@ -36,6 +36,7 @@ Use `.env.example` as the source of truth for required variables.
 - `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`: optional discrete Postgres settings when `DATABASE_URL` is not supplied
 - `SGS_BACKEND_URL`: backend API base URL used for SSO token handoff, without a trailing API path
 - `SGS_SSO_SECRET`: shared secret sent to the backend SSO token endpoint
+- `SGS_HEADMASTER_SSO_SECRET`: secret sent to the Headmaster token issuer (falls back to `SGS_SSO_SECRET` when unset)
 - `NEXT_PUBLIC_*_DASHBOARD_URL`: role-specific dashboard URLs used after login
 
 ## Deployment Notes
