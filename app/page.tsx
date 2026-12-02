@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useSchool } from "@saraswati/tenant-kit";
 import { getDashboardUrl, getAllRoles } from '@/lib/role-mapping';
-import { postHeadmasterSsoToken } from '@/lib/headmaster-sso';
 import { LoginSurface } from "./layouts";
 const LOGIN_ROLE_FEATURES: Record<string, string> = {
   "School Admin": "admin",
@@ -265,7 +264,7 @@ export default function Home() {
       sessionStorage.setItem('userEmail', email.trim());
       sessionStorage.removeItem('userPhone');
       
-      if (process.env.NODE_ENV === 'development' && selectedRole !== "Headmaster") {
+      if (process.env.NODE_ENV === 'development') {
         window.location.href = dashboardUrl;
         return;
       }
@@ -290,34 +289,18 @@ export default function Home() {
         
         if (tokenRes.ok) {
           const data = await tokenRes.json();
+          // Safely append access_token if it exists, otherwise fall back to base URL
           if (data.access_token) {
-            if (selectedRole === "Headmaster") {
-              postHeadmasterSsoToken(dashboardUrl, data.access_token);
-              return;
-            }
             window.location.href = `${dashboardUrl}?token=${data.access_token}`;
-          } else if (selectedRole === "Headmaster") {
-            setMessage("Headmaster sign-in could not be completed. Please try again.");
-            setIsLoading(false);
           } else {
             window.location.href = dashboardUrl;
           }
         } else {
-          if (selectedRole === "Headmaster") {
-            setMessage("Headmaster sign-in could not be completed. Please try again.");
-            setIsLoading(false);
-            return;
-          }
           // Fallback if the token generation fails
           console.warn("SSO token generation failed. Redirecting without token.");
           window.location.href = dashboardUrl;
         }
       } catch (error) {
-        if (selectedRole === "Headmaster") {
-          setMessage("Headmaster sign-in could not be completed. Please try again.");
-          setIsLoading(false);
-          return;
-        }
         console.error("Error generating SSO token:", error);
         window.location.href = dashboardUrl;
       }
