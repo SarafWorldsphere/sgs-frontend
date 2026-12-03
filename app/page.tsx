@@ -233,6 +233,11 @@ export default function Home() {
       // PHONE LOGIN: User verified via OTP.
       sessionStorage.setItem('userPhone', phone.trim());
       sessionStorage.removeItem('userEmail');
+
+      if (selectedRole === 'Student') {
+        window.location.assign('/dashboard');
+        return;
+      }
       
       try {
         // Fetch an SSO token to pass the verified login to the selected dashboard.

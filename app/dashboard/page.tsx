@@ -83,10 +83,15 @@ export default function DashboardPage() {
       body: JSON.stringify({ role: userRole }),
     })
       .then(async res => {
-        if (res.status === 403 || res.status === 401) return { refused: true };
+        if (!res.ok) return { refused: true };
         return res.json().catch(() => ({}));
       })
-      .then((data: { refused?: boolean; access_token?: string }) => {
+      .then((data: { refused?: boolean; authorized?: boolean; access_token?: string }) => {
+        if (userRole === 'Student' && !data.refused && data.authorized === true) {
+          window.location.assign('/student');
+          return;
+        }
+
         // Headmaster must never enter dashboard without JWT.
         if (userRole === "Headmaster" && !data.access_token) {
           setError("Unable to generate Headmaster access token. Please login again.");
