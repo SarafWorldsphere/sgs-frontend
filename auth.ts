@@ -22,6 +22,36 @@ function isSafeIdentifier(identifier: string): boolean {
 }
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
+  /*
+    This app runs behind nginx, which terminates TLS and proxies to a local
+    port. Without trustHost, Auth.js works out its own origin from the request
+    it actually receives — `http://127.0.0.1:<port>` — not the address the
+    browser used. The PKCE verifier is then written against one origin and
+    looked for against another, and every Google sign-in dies at the callback
+    with `InvalidCheck: pkceCodeVerifier value could not be parsed`. That was
+    16 failures in one log, across every role, and it is why sign-in never
+    reached the SSO step at all.
+
+    AUTH_URL would also fix it, but it holds one value and this process serves
+    several schools on different hostnames. trustHost keeps the Host the
+    browser sent, which is the same header the tenant resolution relies on.
+  */
+  trustHost: true,
+
+  /*
+    Cookies must carry Secure, because the browser is on HTTPS even though
+    this process is not.
+
+    AUTH_SECURE_COOKIES is read first so a deployment can state it outright.
+    The fallbacks are the older behaviour: an https AUTH_URL, then NODE_ENV.
+    Neither is reliable here — AUTH_URL is unset on a multi-school box, and
+    NODE_ENV is not something Next.js reads from a .env file, so a
+    `NODE_ENV=production` line there does nothing.
+  */
+  useSecureCookies:
+    process.env.AUTH_SECURE_COOKIES === "true" ||
+    (process.env.AUTH_URL?.startsWith("https://") ?? process.env.NODE_ENV === "production"),
+
   // Eight hours, not the thirty-day default. This is a school office session,
   // often on a shared machine; a month-long cookie means whoever sits down
   // next is still signed in as the last person.
