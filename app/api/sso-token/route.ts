@@ -33,8 +33,9 @@ function resolveTarget(role: string | undefined): SsoTarget {
     // redirected with no token, and the admin app bounced them straight back
     // here. That loop is what made admin unreachable.
     case 'School Admin': {
-      const url = process.env.SGS_ADMIN_SSO_URL;
-      return url ? { url } : null;
+      return {
+        url: process.env.SGS_ADMIN_SSO_URL || 'http://127.0.0.1:3001/api/auth/sso-token',
+      };
     }
     // Named, not left to `default`. Every role reaches this function now, and
     // the default sends the caller to the *faculty* backend — which looks up a
@@ -136,6 +137,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
     }
 
+    const ssoSecret = process.env.SGS_SSO_SECRET;
+    if (!ssoSecret) {
+      console.error('SSO token exchange failed: SGS_SSO_SECRET is not configured');
+      return NextResponse.json({ error: 'SSO is not configured' }, { status: 500 });
+    }
+
     const target = resolveTarget(role);
 
     if (!target) {
@@ -151,7 +158,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-SSO-Secret': process.env.SGS_SSO_SECRET || '',
+        'X-SSO-Secret': ssoSecret,
       },
       // Pass both email and phone; the backend will use whichever is populated
       body: JSON.stringify({ email, phone, role }),

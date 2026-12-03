@@ -87,14 +87,6 @@ function ArrowRightIcon() {
 // ROLE TO DASHBOARD URL MAPPING
 // ============================================
 
-const ROLE_DASHBOARD_MAP: Record<string, string> = {
-  "School Admin": process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "https://staging.sgs.swais.in/admin/students",
-  "Headmaster":    process.env.NEXT_PUBLIC_HEADMASTER_DASHBOARD_URL || "https://staging.sgs.swais.in/headmaster",
-  "Faculty":       process.env.NEXT_PUBLIC_FACULTY_DASHBOARD_URL || "https://staging.sgs.swais.in/faculty/dashboard",
-  "Student":       process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "https://staging.sgs.swais.in/student",
-  "Parent":        process.env.NEXT_PUBLIC_PARENT_DASHBOARD_URL || "https://staging.sgs.swais.in/parent/dashboard",
-};
-
 // ============================================
 // EMAIL & PHONE VALIDATION FUNCTIONS
 // ============================================
@@ -243,7 +235,7 @@ export default function Home() {
       sessionStorage.removeItem('userEmail');
       
       try {
-        // Fetch an SSO token to securely pass the login state to the external staging server
+        // Fetch an SSO token to pass the verified login to the selected dashboard.
         const tokenRes = await fetch('/api/sso-token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -19,6 +19,9 @@ function isSafeIdentifier(identifier: string): boolean {
 }
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
+  trustHost: true,
+  useSecureCookies:
+    process.env.AUTH_URL?.startsWith("https://") ?? process.env.NODE_ENV === "production",
   // Eight hours, not the thirty-day default. This is a school office session,
   // often on a shared machine; a month-long cookie means whoever sits down
   // next is still signed in as the last person.

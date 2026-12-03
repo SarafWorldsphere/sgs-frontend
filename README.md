@@ -15,7 +15,7 @@ npm install
 3. In Google Cloud Console, add this redirect URL for local development:
 
 ```text
-http://localhost:3000/api/auth/callback/google
+http://127.0.0.1:3000/api/auth/callback/google
 ```
 
 4. Start the app:
@@ -53,3 +53,20 @@ https://your-domain/api/auth/callback/google
 - `/` is the custom sign-in page.
 - `/dashboard` is protected and requires an authenticated session.
 - Student access is additionally validated against `student_master.student_email`.
+- For local School Admin SSO, use `http://127.0.0.1:3000` consistently in the browser and `AUTH_URL`, with the admin dashboard URLs pointed at port `3001`. `localhost` and `127.0.0.1` are different cookie hosts; do not switch hostnames in the middle of a sign-in flow.
+
+### Run the local School Admin SSO pair
+
+Start each app in a separate terminal. The explicit `AUTH_URL` assignment makes Auth.js use the same local host as the browser and does not change `.env.local`.
+
+```bash
+cd "/path/to/sgs-frontend"
+AUTH_URL=http://127.0.0.1:3000 NEXTAUTH_URL=http://127.0.0.1:3000 npm run dev -- --hostname 127.0.0.1 --port 3000
+```
+
+```bash
+cd "/path/to/sgs-admin-module"
+npm run dev -- --hostname 127.0.0.1 --port 3001
+```
+
+Register `http://127.0.0.1:3000/api/auth/callback/google` as a Google OAuth redirect URI. The portal should use `http://127.0.0.1:3001/api/auth/sso-token` for the Admin SSO endpoint and redirect School Admin users to `http://127.0.0.1:3001/admin/students`.
