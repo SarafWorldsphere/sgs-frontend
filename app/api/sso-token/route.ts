@@ -137,6 +137,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
     }
 
+    if (role === 'Student') {
+      return NextResponse.json({ authorized: true, access_token: null });
+    }
+
     const ssoSecret = process.env.SGS_SSO_SECRET;
     if (!ssoSecret) {
       console.error('SSO token exchange failed: SGS_SSO_SECRET is not configured');
