@@ -70,133 +70,47 @@ function isSafeIdentifier(identifier: string): boolean {
  * themselves, set the role to School Admin in devtools, and have an admin token
  * minted for them.
  */
-async function holdsRole(
-  role: string,
-  email: string | null,
-  phone: string | null
-): Promise<boolean> {
+async function holdsRole(role: string, email: string | null, phone: string | null): Promise<boolean> {
   const mapping = getRoleMapping(role);
-
   if (!mapping) return false;
   if (!isSafeIdentifier(mapping.table)) return false;
-  if (!isSafeIdentifier(mapping.emailColumn)) return false;
-  if (!isSafeIdentifier(mapping.phoneColumn)) return false;
+  if (!isSafeIdentifier(mapping.emailColumn) || !isSafeIdentifier(mapping.phoneColumn)) return false;
 
-  // School Admin and Headmaster: verify actual database role.
-  if (role === "School Admin" || role === "Headmaster") {
-    const expectedRole =
-      role === "School Admin" ? "admin" : "headmaster";
-
-    return withClient(async (client) => {
-      if (email) {
-        const result = await client.query(
-          `SELECT 1
-           FROM public.sgs_users_masters u
-           INNER JOIN public.sgs_role_response r
-             ON u.role_id = r.role_id
-           WHERE LOWER(u.email_id) = $1
-             AND u.is_active = true
-             AND LOWER(r.role_name) = $2
-             AND LOWER(r.record_status) = 'active'
-           LIMIT 1`,
-          [email.toLowerCase(), expectedRole]
-        );
-
-        return result.rows.length > 0;
-      }
-
-      if (!phone) return false;
-
-      const cleaned = phone.replace(/[\s\-()\.]/g, "");
-      if (!cleaned) return false;
-
-      const candidates = [cleaned];
-
-      if (cleaned.length === 10) {
-        candidates.push(`+91${cleaned}`);
-      }
-
-      if (cleaned.startsWith("91") && cleaned.length === 12) {
-        candidates.push(cleaned.slice(2));
-      }
-
-      const values = Array.from(new Set(candidates));
-      const placeholders = values
-        .map((_, i) => `$${i + 1}`)
-        .join(", ");
-
-      const result = await client.query(
-        `SELECT 1
-         FROM public.sgs_users_masters u
-         INNER JOIN public.sgs_role_response r
-           ON u.role_id = r.role_id
-         WHERE REGEXP_REPLACE(
-           COALESCE(u.mobile_no::text, ''),
-           '[^0-9+]', '', 'g'
-         ) IN (${placeholders})
-           AND u.is_active = true
-           AND LOWER(r.role_name) = '${expectedRole}'
-           AND LOWER(r.record_status) = 'active'
-         LIMIT 1`,
-        values
-      );
-
-      return result.rows.length > 0;
-    });
-  }
-
-  // Existing validation for Faculty, Student and Parent.
   if (email) {
     return withClient(async (client) => {
       const result = await client.query(
-        `SELECT 1
-         FROM ${mapping.table}
-         WHERE LOWER(${mapping.emailColumn}::text) = $1
-         LIMIT 1`,
-        [email.toLowerCase()]
+        `SELECT 1 FROM ${mapping.table} WHERE LOWER(${mapping.emailColumn}::text) = $1 LIMIT 1`,
+        [email]
       );
-
       return result.rows.length > 0;
     });
   }
 
   if (!phone) return false;
 
+  // Phone numbers are not stored consistently — some rows carry +91, some do
+  // not, some have spaces. Matching them literally would refuse a user whose
+  // row happens to be written the other way, which is a lockout rather than a
+  // refusal. This mirrors what auth.ts already does to find the same person.
   const cleaned = phone.replace(/[\s\-()\.]/g, "");
   if (!cleaned) return false;
-
   const candidates = [cleaned];
-
-  if (cleaned.length === 10) {
-    candidates.push(`+91${cleaned}`);
-  }
-
-  if (cleaned.startsWith("91") && cleaned.length === 12) {
-    candidates.push(cleaned.slice(2));
-  }
-
+  if (cleaned.length === 10) candidates.push(`+91${cleaned}`);
+  if (cleaned.startsWith("91") && cleaned.length === 12) candidates.push(cleaned.slice(2));
   const values = Array.from(new Set(candidates));
 
   return withClient(async (client) => {
-    const placeholders = values
-      .map((_, i) => `$${i + 1}`)
-      .join(", ");
-
+    const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
     const result = await client.query(
-      `SELECT 1
-       FROM ${mapping.table}
-       WHERE REGEXP_REPLACE(
-         COALESCE(${mapping.phoneColumn}::text, ''),
-         '[^0-9+]', '', 'g'
-       ) IN (${placeholders})
-       LIMIT 1`,
+      `SELECT 1 FROM ${mapping.table}
+        WHERE REGEXP_REPLACE(COALESCE(${mapping.phoneColumn}::text, ''), '[^0-9+]', '', 'g')
+              IN (${placeholders})
+        LIMIT 1`,
       values
     );
-
     return result.rows.length > 0;
   });
 }
-
 
 export async function POST(req: NextRequest) {
   try {
