@@ -15,36 +15,13 @@ export const fetchCache = 'force-no-store';
 // decides now: it verifies the role for everyone, and returns a token only
 // where one is configured.
 
-type StudentOption = { student_id: number; full_name: string; class_name: string; section: string };
-type SsoResponse = { refused?: boolean; authorized?: boolean; access_token?: string; students?: StudentOption[] };
+type SsoResponse = { refused?: boolean; authorized?: boolean; access_token?: string; ambiguousStudent?: boolean };
 
 export default function DashboardPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
   const [error, setError] = useState('');
   const [isRedirecting, setIsRedirecting] = useState(false);
-
-  const [students, setStudents] = useState<StudentOption[]>([]);
-  const [studentId, setStudentId] = useState('');
-  const [selectingStudent, setSelectingStudent] = useState(false);
-
-  async function continueAsStudent() {
-    setSelectingStudent(true);
-    try {
-      const response = await fetch('/api/sso-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: 'Student', student_id: Number(studentId) }),
-      });
-      const data: SsoResponse = await response.json();
-      if (!response.ok || data.authorized !== true) throw new Error();
-      window.location.assign('/student');
-    } catch {
-      setError('Could not open the selected Student profile. Please sign in again.');
-    } finally {
-      setSelectingStudent(false);
-    }
-  }
 
   useEffect(() => {
     // Wait for NextAuth session to resolve
@@ -108,12 +85,12 @@ export default function DashboardPage() {
       body: JSON.stringify({ role: userRole }),
     })
       .then(async res => {
-        if (!res.ok) return { refused: true };
+        if (!res.ok) return { refused: true, ambiguousStudent: userRole === 'Student' && res.status === 409 };
         return res.json().catch(() => ({}));
       })
       .then((data: SsoResponse) => {
-        if (userRole === 'Student' && !data.refused && data.students?.length) {
-          setStudents(data.students);
+        if (data.ambiguousStudent) {
+          setError('This contact matches multiple Student profiles. Please use your registered Student email or contact your administrator.');
           return;
         }
         if (userRole === 'Student' && !data.refused && data.authorized === true) {
@@ -159,28 +136,6 @@ export default function DashboardPage() {
           Go Back to Login
         </button>
       </div>
-    );
-  }
-
-  if (students.length) {
-    return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <form className="w-full max-w-md rounded-xl bg-white p-6 shadow"
-          onSubmit={(event) => { event.preventDefault(); void continueAsStudent(); }}>
-          <label htmlFor="student-profile" className="block text-lg font-semibold">Select a Student profile</label>
-          <select id="student-profile" className="my-4 w-full rounded border p-2"
-            value={studentId} onChange={(event) => setStudentId(event.target.value)} required>
-            <option value="">Choose a student</option>
-            {students.map((student) => (
-              <option key={student.student_id} value={student.student_id}>
-                {[student.full_name, student.class_name, student.section].filter(Boolean).join(' ? ')}
-              </option>
-            ))}
-          </select>
-          <button type="submit" className="rounded bg-blue-700 px-4 py-2 text-white"
-            disabled={!studentId || selectingStudent}>Continue</button>
-        </form>
-      </main>
     );
   }
 

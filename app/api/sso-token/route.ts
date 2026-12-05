@@ -126,7 +126,7 @@ export async function DELETE(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { role, student_id } = await req.json();
+    const { role } = await req.json();
 
     // The identity comes from the signed session, never from the request body.
     // The page used to send whichever email it had to hand; anything the
@@ -157,7 +157,7 @@ export async function POST(req: NextRequest) {
       const res = await fetch(studentSsoUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-SSO-Secret': secret },
-        body: JSON.stringify({ method: phone ? 'phone' : 'email', identifier: phone || email, student_id }),
+        body: JSON.stringify({ method: phone ? 'phone' : 'email', identifier: phone || email }),
         cache: 'no-store',
         redirect: 'error',
         signal: AbortSignal.timeout(8000),
@@ -166,7 +166,7 @@ export async function POST(req: NextRequest) {
       const data = await res.json();
       const headers = { 'Cache-Control': 'no-store' };
       if (Array.isArray(data.students) && data.students.length > 1) {
-        return NextResponse.json({ students: data.students }, { headers });
+        return NextResponse.json({ error: 'Multiple Student profiles match this contact' }, { status: 409, headers });
       }
       if (typeof data.access_token !== 'string' || !Number.isInteger(data.expires_in) || data.expires_in <= 0) {
         return NextResponse.json({ error: 'Invalid Student SSO response' }, { status: 502, headers });
