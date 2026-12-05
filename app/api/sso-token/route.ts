@@ -113,9 +113,20 @@ async function holdsRole(role: string, email: string | null, phone: string | nul
   });
 }
 
+const studentCookie = 'sgs_student_access';
+
+export async function DELETE(req: NextRequest) {
+  if (req.headers.get('sec-fetch-site') === 'cross-site') {
+    return NextResponse.json({ error: 'Invalid origin' }, { status: 403 });
+  }
+  const response = NextResponse.json({ signedOut: true });
+  response.cookies.set(studentCookie, '', { path: '/', maxAge: 0, httpOnly: true });
+  return response;
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const { role } = await req.json();
+    const { role, student_id } = await req.json();
 
     // The identity comes from the signed session, never from the request body.
     // The page used to send whichever email it had to hand; anything the
@@ -123,7 +134,7 @@ export async function POST(req: NextRequest) {
     // for an address the caller had not authenticated as.
     const session = await auth();
     const sessionUser = session?.user as
-      | (typeof session extends null ? never : { email?: string | null; phone?: string })
+      | (typeof session extends null ? never : { email?: string | null; phone?: string; role?: string })
       | undefined;
 
     const email = typeof sessionUser?.email === 'string' ? sessionUser.email.toLowerCase() : null;
@@ -131,6 +142,41 @@ export async function POST(req: NextRequest) {
 
     if (!email && !phone) {
       return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
+    }
+
+    const studentSsoUrl = process.env.SGS_STUDENT_SSO_URL;
+    if (role === 'Student' && studentSsoUrl) {
+      if (req.headers.get('sec-fetch-site') === 'cross-site') {
+        return NextResponse.json({ error: 'Invalid origin' }, { status: 403 });
+      }
+      if (phone && sessionUser?.role !== 'Student') {
+        return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
+      }
+      const secret = process.env.STUDENT_SSO_EXCHANGE_SECRET;
+      if (!secret) return NextResponse.json({ error: 'Student SSO is not configured' }, { status: 503 });
+      const res = await fetch(studentSsoUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-SSO-Secret': secret },
+        body: JSON.stringify({ method: phone ? 'phone' : 'email', identifier: phone || email, student_id }),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return NextResponse.json({ error: 'Unable to verify Student access' }, { status: res.status });
+      const data = await res.json();
+      const headers = { 'Cache-Control': 'no-store' };
+      if (Array.isArray(data.students) && data.students.length > 1) {
+        return NextResponse.json({ students: data.students }, { headers });
+      }
+      if (typeof data.access_token !== 'string' || !Number.isInteger(data.expires_in) || data.expires_in <= 0) {
+        return NextResponse.json({ error: 'Invalid Student SSO response' }, { status: 502, headers });
+      }
+      const response = NextResponse.json({ authorized: true }, { headers });
+      response.cookies.set(studentCookie, data.access_token, {
+        httpOnly: true, secure: req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https',
+        sameSite: 'lax', path: '/', maxAge: data.expires_in,
+      });
+      return response;
     }
 
     if (!(await holdsRole(role, email, phone))) {
