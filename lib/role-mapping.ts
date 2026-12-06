@@ -9,10 +9,10 @@ export type RoleMapping = {
 };
 
 // Dashboard URLs come from the environment so each deployment points at its own
-// host. The fallbacks are relative paths, which resolve against whatever domain
-// the login app is served from — never a hardcoded server address.
+// host. School Admin defaults to the local dashboard for development; other
+// roles retain relative paths until their own dashboard URLs are configured.
 const dashboardUrls = {
-  schoolAdmin: process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "/admin/students",
+  schoolAdmin: process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "http://127.0.0.1:3001/admin/students",
   headmaster: process.env.NEXT_PUBLIC_HEADMASTER_DASHBOARD_URL || "/headmaster",
   faculty: process.env.NEXT_PUBLIC_FACULTY_DASHBOARD_URL || "/faculty/dashboard",
   student: process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "/student",

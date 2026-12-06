@@ -38,10 +38,14 @@ function getActualUserId(user: any, fallback: string): string {
 }
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
+    trustHost: true,
+  useSecureCookies:
+    process.env.AUTH_URL?.startsWith("https://") ??
+    process.env.NODE_ENV === "production",
+
   session: {
     maxAge: 8 * 60 * 60,
   },
-
   providers: [
     Google({
       authorization: {

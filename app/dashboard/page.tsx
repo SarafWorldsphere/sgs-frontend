@@ -3,25 +3,19 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { getDashboardUrl } from '@/lib/role-mapping';
 
 // Disable all forms of prerendering for this page
 export const dynamic = 'force-dynamic';
 export const fetchCache = 'force-no-store';
-
-// Role to Dashboard URL mapping
-const ROLE_DASHBOARD_MAP: Record<string, string> = {
-  "School Admin": process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "https://staging.sgs.swais.in/admin/students",
-  "Headmaster":    process.env.NEXT_PUBLIC_HEADMASTER_DASHBOARD_URL || "https://staging.sgs.swais.in/headmaster",
-  "Faculty":       process.env.NEXT_PUBLIC_FACULTY_DASHBOARD_URL || "https://staging.sgs.swais.in/faculty/dashboard",
-  "Student":       process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "https://staging.sgs.swais.in/student",
-  "Parent":        process.env.NEXT_PUBLIC_PARENT_DASHBOARD_URL || "https://staging.sgs.swais.in/parent/dashboard",
-};
 
 // There is no longer a list of roles that get a token. Keeping one here meant
 // every role missing from it skipped the check entirely, and the list drifted
 // between branches — School Admin was on it here and not on saas. The server
 // decides now: it verifies the role for everyone, and returns a token only
 // where one is configured.
+
+type SsoResponse = { refused?: boolean; authorized?: boolean; access_token?: string; ambiguousStudent?: boolean };
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -68,7 +62,7 @@ export default function DashboardPage() {
 
     setIsRedirecting(true);
 
-    const targetUrl = dashboardUrl || ROLE_DASHBOARD_MAP[userRole];
+    const targetUrl = dashboardUrl || getDashboardUrl(userRole);
 
     if (!targetUrl) {
       setError('Invalid role selected. Please contact administrator.');
@@ -91,10 +85,19 @@ export default function DashboardPage() {
       body: JSON.stringify({ role: userRole }),
     })
       .then(async res => {
-        if (res.status === 403 || res.status === 401) return { refused: true };
+        if (!res.ok) return { refused: true, ambiguousStudent: userRole === 'Student' && res.status === 409 };
         return res.json().catch(() => ({}));
       })
-      .then((data: { refused?: boolean; access_token?: string }) => {
+      .then((data: SsoResponse) => {
+        if (data.ambiguousStudent) {
+          setError('This contact matches multiple Student profiles. Please use your registered Student email or contact your administrator.');
+          return;
+        }
+        if (userRole === 'Student' && !data.refused && data.authorized === true) {
+          window.location.assign('/student');
+          return;
+        }
+
         // Headmaster must never enter dashboard without JWT.
         if (userRole === "Headmaster" && !data.access_token) {
           setError("Unable to generate Headmaster access token. Please login again.");

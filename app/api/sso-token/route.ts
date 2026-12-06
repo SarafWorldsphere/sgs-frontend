@@ -33,8 +33,9 @@ function resolveTarget(role: string | undefined): SsoTarget {
     // redirected with no token, and the admin app bounced them straight back
     // here. That loop is what made admin unreachable.
     case 'School Admin': {
-      const url = process.env.SGS_ADMIN_SSO_URL;
-      return url ? { url } : null;
+      return {
+        url: process.env.SGS_ADMIN_SSO_URL || 'http://127.0.0.1:3001/api/auth/sso-token',
+      };
     }
     // Named, not left to `default`. Every role reaches this function now, and
     // the default sends the caller to the *faculty* backend — which looks up a
@@ -112,6 +113,17 @@ async function holdsRole(role: string, email: string | null, phone: string | nul
   });
 }
 
+const studentCookie = 'sgs_student_access';
+
+export async function DELETE(req: NextRequest) {
+  if (req.headers.get('sec-fetch-site') === 'cross-site') {
+    return NextResponse.json({ error: 'Invalid origin' }, { status: 403 });
+  }
+  const response = NextResponse.json({ signedOut: true });
+  response.cookies.set(studentCookie, '', { path: '/', maxAge: 0, httpOnly: true });
+  return response;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const { role } = await req.json();
@@ -122,7 +134,7 @@ export async function POST(req: NextRequest) {
     // for an address the caller had not authenticated as.
     const session = await auth();
     const sessionUser = session?.user as
-      | (typeof session extends null ? never : { email?: string | null; phone?: string })
+      | (typeof session extends null ? never : { email?: string | null; phone?: string; role?: string })
       | undefined;
 
     const email = typeof sessionUser?.email === 'string' ? sessionUser.email.toLowerCase() : null;
@@ -132,8 +144,53 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
     }
 
+    const studentSsoUrl = process.env.SGS_STUDENT_SSO_URL;
+    if (role === 'Student' && studentSsoUrl) {
+      if (req.headers.get('sec-fetch-site') === 'cross-site') {
+        return NextResponse.json({ error: 'Invalid origin' }, { status: 403 });
+      }
+      if (phone && sessionUser?.role !== 'Student') {
+        return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
+      }
+      const secret = process.env.STUDENT_SSO_EXCHANGE_SECRET;
+      if (!secret) return NextResponse.json({ error: 'Student SSO is not configured' }, { status: 503 });
+      const res = await fetch(studentSsoUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-SSO-Secret': secret },
+        body: JSON.stringify({ method: phone ? 'phone' : 'email', identifier: phone || email }),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return NextResponse.json({ error: 'Unable to verify Student access' }, { status: res.status });
+      const data = await res.json();
+      const headers = { 'Cache-Control': 'no-store' };
+      if (Array.isArray(data.students) && data.students.length > 1) {
+        return NextResponse.json({ error: 'Multiple Student profiles match this contact' }, { status: 409, headers });
+      }
+      if (typeof data.access_token !== 'string' || !Number.isInteger(data.expires_in) || data.expires_in <= 0) {
+        return NextResponse.json({ error: 'Invalid Student SSO response' }, { status: 502, headers });
+      }
+      const response = NextResponse.json({ authorized: true }, { headers });
+      response.cookies.set(studentCookie, data.access_token, {
+        httpOnly: true, secure: req.nextUrl.protocol === 'https:' || req.headers.get('x-forwarded-proto') === 'https',
+        sameSite: 'lax', path: '/', maxAge: data.expires_in,
+      });
+      return response;
+    }
+
     if (!(await holdsRole(role, email, phone))) {
       return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
+    }
+
+    if (role === 'Student') {
+      return NextResponse.json({ authorized: true, access_token: null });
+    }
+
+    const ssoSecret = process.env.SGS_SSO_SECRET;
+    if (!ssoSecret) {
+      console.error('SSO token exchange failed: SGS_SSO_SECRET is not configured');
+      return NextResponse.json({ error: 'SSO is not configured' }, { status: 500 });
     }
 
     const target = resolveTarget(role);
@@ -151,7 +208,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'X-SSO-Secret': process.env.SGS_SSO_SECRET || '',
+        'X-SSO-Secret': ssoSecret,
       },
       // Pass both email and phone; the backend will use whichever is populated
       body: JSON.stringify({ email, phone, role }),
