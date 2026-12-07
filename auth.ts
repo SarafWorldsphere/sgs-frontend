@@ -1,10 +1,17 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { cookies } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { withClient } from "@/lib/db";
 import { getRoleMapping } from "@/lib/role-mapping";
+import { lookupAccount } from "@/lib/account-status";
+
+// Lets the login page tell "inactive" apart from a wrong OTP: signIn() with
+// redirect: false returns this code, and the page shows the inactive popup.
+class InactiveAccountError extends CredentialsSignin {
+  code = "inactive";
+}
 
 function phoneLookupValues(phone: string): string[] {
   const cleaned = phone.replace(/[\s\-\(\)\.]/g, "");
@@ -121,30 +128,17 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
               return null;
             }
 
-            // 2. Verify user against the selected role
-            const placeholders = phoneValues
-              .map((_, index) => `$${index + 1}`)
-              .join(", ");
+            // 2. Verify user against the selected role, and that the admin has
+            //    not made them inactive since the OTP was sent.
+            const account = await lookupAccount(client, role, { phone });
 
-            const userResult = await client.query(
-              `SELECT *
-               FROM ${mapping.table}
-               WHERE REGEXP_REPLACE(
-                 COALESCE(${mapping.phoneColumn}::text, ''),
-                 '[^0-9+]',
-                 '',
-                 'g'
-               ) IN (${placeholders})
-               LIMIT 1`,
-              phoneValues
-            );
-
-            if (userResult.rows.length === 0) {
+            if (account.status !== "active" || !account.user) {
               await client.query("ROLLBACK");
+              if (account.status === "inactive") throw new InactiveAccountError();
               return null;
             }
 
-            const dbUser = userResult.rows[0];
+            const dbUser = account.user as Record<string, any>;
 
             const userName =
               dbUser[mapping.nameColumn] ||
@@ -204,6 +198,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
               role,
             };
           } catch (error) {
+            if (error instanceof InactiveAccountError) throw error;
             await client.query("ROLLBACK");
             throw error;
           }
@@ -262,21 +257,20 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
           return false;
         }
 
-        await withClient(async (client) => {
-          // Verify the authenticated Google email against the selected role
-          const result = await client.query(
-            `SELECT *
-             FROM ${mapping.table}
-             WHERE LOWER(${mapping.emailColumn}::text) = $1
-             LIMIT 1`,
-            [email]
-          );
+        const isInactive = await withClient(async (client) => {
+          // Verify the authenticated Google email against the selected role,
+          // and that the account is still active.
+          const account = await lookupAccount(client, role, { email });
 
-          if (result.rows.length === 0) {
+          if (account.status === "inactive") {
+            return true;
+          }
+
+          if (account.status !== "active" || !account.user) {
             throw new Error("Google email does not match selected role");
           }
 
-          const dbUser = result.rows[0];
+          const dbUser = account.user as Record<string, any>;
 
           const userName =
             dbUser[mapping.nameColumn] ||
@@ -315,7 +309,11 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
             role,
             userName
           );
+          return false;
         });
+
+        // Back to the login page, which shows the inactive popup.
+        if (isInactive) return "/?error=inactive";
 
         return true;
       } catch (error) {

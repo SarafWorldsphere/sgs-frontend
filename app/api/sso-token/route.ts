@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { auth } from '@/auth';
 import { withClient } from '@/lib/db';
-import { getRoleMapping } from '@/lib/role-mapping';
+import { lookupAccount, type AccountStatus } from '@/lib/account-status';
 
 /**
  * Exchanges a Google-verified email OR OTP-verified phone for a signed dashboard token.
@@ -58,59 +58,29 @@ function resolveTarget(role: string | undefined): SsoTarget {
   }
 }
 
-/** Only ever interpolated from the fixed table in lib/role-mapping. */
-function isSafeIdentifier(identifier: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier);
-}
-
 /**
- * Does this identity actually hold this role?
+ * Does this identity actually hold this role, and is the account active?
  *
  * The role arrives from the browser, where it was kept in sessionStorage, so it
  * is a request and not a fact. Without this check someone could sign in as
  * themselves, set the role to School Admin in devtools, and have an admin token
  * minted for them.
  */
-async function holdsRole(role: string, email: string | null, phone: string | null): Promise<boolean> {
-  const mapping = getRoleMapping(role);
-  if (!mapping) return false;
-  if (!isSafeIdentifier(mapping.table)) return false;
-  if (!isSafeIdentifier(mapping.emailColumn) || !isSafeIdentifier(mapping.phoneColumn)) return false;
+async function roleStatus(role: string, email: string | null, phone: string | null): Promise<AccountStatus> {
+  if (!email && !phone) return 'not_found';
+  // Email first, as before; phone matching tolerates +91 and spaces (see
+  // lib/account-status). Also refuses an account the admin has made inactive
+  // since sign-in, so the dashboard is never reached with a stale session.
+  const { status } = await withClient((client) => lookupAccount(client, role, { email, phone }));
+  return status;
+}
 
-  if (email) {
-    return withClient(async (client) => {
-      const result = await client.query(
-        `SELECT 1 FROM ${mapping.table} WHERE LOWER(${mapping.emailColumn}::text) = $1 LIMIT 1`,
-        [email]
-      );
-      return result.rows.length > 0;
-    });
-  }
-
-  if (!phone) return false;
-
-  // Phone numbers are not stored consistently — some rows carry +91, some do
-  // not, some have spaces. Matching them literally would refuse a user whose
-  // row happens to be written the other way, which is a lockout rather than a
-  // refusal. This mirrors what auth.ts already does to find the same person.
-  const cleaned = phone.replace(/[\s\-()\.]/g, "");
-  if (!cleaned) return false;
-  const candidates = [cleaned];
-  if (cleaned.length === 10) candidates.push(`+91${cleaned}`);
-  if (cleaned.startsWith("91") && cleaned.length === 12) candidates.push(cleaned.slice(2));
-  const values = Array.from(new Set(candidates));
-
-  return withClient(async (client) => {
-    const placeholders = values.map((_, i) => `$${i + 1}`).join(", ");
-    const result = await client.query(
-      `SELECT 1 FROM ${mapping.table}
-        WHERE REGEXP_REPLACE(COALESCE(${mapping.phoneColumn}::text, ''), '[^0-9+]', '', 'g')
-              IN (${placeholders})
-        LIMIT 1`,
-      values
-    );
-    return result.rows.length > 0;
-  });
+// A 403 the dashboard page can turn into the inactive popup instead of the
+// generic "not authorised" message.
+function refuse(status: AccountStatus) {
+  return status === 'inactive'
+    ? NextResponse.json({ error: 'Account is inactive', reason: 'inactive' }, { status: 403 })
+    : NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
 }
 
 const studentCookie = 'sgs_student_access';
@@ -126,7 +96,12 @@ export async function DELETE(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { role } = await req.json();
+    const body = await req.json();
+    const role = body?.role;
+    const studentId =
+      role === 'Student' && Number.isInteger(body?.student_id) && body.student_id > 0
+        ? (body.student_id as number)
+        : null;
 
     // The identity comes from the signed session, never from the request body.
     // The page used to send whichever email it had to hand; anything the
@@ -152,12 +127,24 @@ export async function POST(req: NextRequest) {
       if (phone && sessionUser?.role !== 'Student') {
         return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
       }
+      // Same identifier the student backend is about to be asked about.
+      const studentStatus = await roleStatus('Student', phone ? null : email, phone);
+      if (studentStatus !== 'active') {
+        return refuse(studentStatus);
+      }
       const secret = process.env.STUDENT_SSO_EXCHANGE_SECRET;
       if (!secret) return NextResponse.json({ error: 'Student SSO is not configured' }, { status: 503 });
       const res = await fetch(studentSsoUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-SSO-Secret': secret },
-        body: JSON.stringify({ method: phone ? 'phone' : 'email', identifier: phone || email }),
+        // student_id is the sibling chosen on /dashboard. The student backend
+        // only honours it when that student matches this verified email or
+        // phone, so a changed id yields a refusal, not someone else's profile.
+        body: JSON.stringify({
+          method: phone ? 'phone' : 'email',
+          identifier: phone || email,
+          ...(studentId ? { student_id: studentId } : {}),
+        }),
         cache: 'no-store',
         redirect: 'error',
         signal: AbortSignal.timeout(8000),
@@ -165,8 +152,16 @@ export async function POST(req: NextRequest) {
       if (!res.ok) return NextResponse.json({ error: 'Unable to verify Student access' }, { status: res.status });
       const data = await res.json();
       const headers = { 'Cache-Control': 'no-store' };
+      // Siblings sharing this email or phone: hand the page the list to pick
+      // from. Only after sign-in, and only the fields the picker shows.
       if (Array.isArray(data.students) && data.students.length > 1) {
-        return NextResponse.json({ error: 'Multiple Student profiles match this contact' }, { status: 409, headers });
+        const students = data.students.map((s: Record<string, unknown>) => ({
+          student_id: Number(s.student_id),
+          full_name: typeof s.full_name === 'string' ? s.full_name : '',
+          class_name: s.class_name == null ? '' : String(s.class_name),
+          section: s.section == null ? '' : String(s.section),
+        }));
+        return NextResponse.json({ students }, { headers });
       }
       if (typeof data.access_token !== 'string' || !Number.isInteger(data.expires_in) || data.expires_in <= 0) {
         return NextResponse.json({ error: 'Invalid Student SSO response' }, { status: 502, headers });
@@ -179,8 +174,9 @@ export async function POST(req: NextRequest) {
       return response;
     }
 
-    if (!(await holdsRole(role, email, phone))) {
-      return NextResponse.json({ error: 'Not authorised for this role' }, { status: 403 });
+    const status = await roleStatus(role, email, phone);
+    if (status !== 'active') {
+      return refuse(status);
     }
 
     if (role === 'Student') {

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { signIn, signOut } from "next-auth/react";
 import { getDashboardUrl, getAllRoles } from '@/lib/role-mapping';
+import InactivePopup from '@/components/inactive-popup';
 
 // Disable prerendering for login page
 export const dynamic = 'force-dynamic';
@@ -91,7 +92,9 @@ function ArrowRightIcon() {
 // EMAIL & PHONE VALIDATION FUNCTIONS
 // ============================================
 
-async function validateUserEmail(email: string, role: string): Promise<{ isValid: boolean; message: string }> {
+type Validation = { isValid: boolean; isInactive?: boolean; message: string };
+
+async function validateUserEmail(email: string, role: string): Promise<Validation> {
   try {
     const response = await fetch('/api/auth/check-email', {
       method: 'POST',
@@ -109,9 +112,10 @@ async function validateUserEmail(email: string, role: string): Promise<{ isValid
     if (response.ok && data.valid) {
       return { isValid: true, message: '' };
     } else {
-      return { 
-        isValid: false, 
-        message: data.message || `No ${role} found with this email. Please contact your administrator.` 
+      return {
+        isValid: false,
+        isInactive: data.status === 'inactive',
+        message: data.message || `No ${role} found with this email. Please contact your administrator.`
       };
     }
   } catch (error) {
@@ -123,7 +127,7 @@ async function validateUserEmail(email: string, role: string): Promise<{ isValid
   }
 }
 
-async function validateUserPhone(phone: string, role: string): Promise<{ isValid: boolean; message: string }> {
+async function validateUserPhone(phone: string, role: string): Promise<Validation> {
   try {
     const response = await fetch('/api/auth/check-phone', {
       method: 'POST',
@@ -144,6 +148,7 @@ async function validateUserPhone(phone: string, role: string): Promise<{ isValid
 
     return {
       isValid: false,
+      isInactive: data.status === 'inactive',
       message: data.message || `No ${role} found with this phone number. Please contact your administrator.`
     };
   } catch (error) {
@@ -174,6 +179,20 @@ export default function Home() {
   // NEW: OTP State Management
   const [isOtpStep, setIsOtpStep] = useState(false);
   const [otpCode, setOtpCode] = useState("");
+
+  // Inactive-account popup. Opened by the pre-check, by an OTP sign-in the
+  // server refused as inactive, or by the Google callback sending us back
+  // with ?error=inactive.
+  const [showInactive, setShowInactive] = useState(false);
+  const closeInactive = useCallback(() => setShowInactive(false), []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("error") === "inactive") {
+      setShowInactive(true);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, []);
 
   // ============================================
   // FORCE CACHE WIPE ON MOUNT
@@ -263,6 +282,13 @@ export default function Home() {
             await signIn(undefined, { callbackUrl: dashboardUrl, redirect: true });
           }
         } else {
+          const refusal = await tokenRes.json().catch(() => ({}));
+          if (refusal?.reason === 'inactive') {
+            setShowInactive(true);
+            setIsLoading(false);
+            return;
+          }
+
           if (selectedRole === "Headmaster") {
             setMessage("Headmaster login failed. Please try again.");
             setIsLoading(false);
@@ -317,7 +343,11 @@ export default function Home() {
         : await validateUserPhone(phone.trim(), selectedRole);
       
       if (!validation.isValid) {
-        setMessage(validation.message);
+        if (validation.isInactive) {
+          setShowInactive(true);
+        } else {
+          setMessage(validation.message);
+        }
         setIsLoading(false);
         return;
       }
@@ -354,6 +384,15 @@ export default function Home() {
         role: selectedRole,
         redirect: false,
       });
+
+      // Made inactive between sending the OTP and entering it.
+      if (result?.code === 'inactive') {
+        setIsOtpStep(false);
+        setOtpCode("");
+        setShowInactive(true);
+        setIsLoading(false);
+        return;
+      }
 
       if (!result?.ok || result.error) {
         setMessage('Invalid or expired OTP. Please request a new one.');
@@ -631,6 +670,8 @@ export default function Home() {
         <i aria-hidden="true">|</i>
         <span className="footer-link">Terms of Use</span>
       </footer>
+
+      {showInactive ? <InactivePopup onClose={closeInactive} /> : null}
     </main>
   );
 }
