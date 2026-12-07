@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useSession } from 'next-auth/react';
+import { signOut, useSession } from 'next-auth/react';
 import { getDashboardUrl } from '@/lib/role-mapping';
+import InactivePopup from '@/components/inactive-popup';
 
 // Disable all forms of prerendering for this page
 export const dynamic = 'force-dynamic';
@@ -15,13 +16,92 @@ export const fetchCache = 'force-no-store';
 // decides now: it verifies the role for everyone, and returns a token only
 // where one is configured.
 
-type SsoResponse = { refused?: boolean; authorized?: boolean; access_token?: string; ambiguousStudent?: boolean };
+type StudentOption = { student_id: number; full_name: string; class_name: string; section: string };
+type SsoResponse = {
+  refused?: boolean;
+  inactive?: boolean;
+  authorized?: boolean;
+  access_token?: string;
+  students?: StudentOption[];
+};
+
+async function requestSso(body: Record<string, unknown>): Promise<SsoResponse> {
+  const res = await fetch('/api/sso-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { refused: true, inactive: data?.reason === 'inactive' };
+  return data;
+}
+
+// "Class 8 · Section A". Some schools store class_name as "8", some as
+// "Class 8"; don't print "Class Class 8".
+function classLine(student: StudentOption): string {
+  const cls = student.class_name.trim();
+  const section = student.section.trim();
+  const classText = cls ? (/^class\b/i.test(cls) ? cls : `Class ${cls}`) : '';
+  const sectionText = section ? `Section ${section}` : '';
+  return [classText, sectionText].filter(Boolean).join(' · ');
+}
+
+function StudentLabel({ student }: { student: StudentOption }) {
+  const line = classLine(student);
+  return (
+    <span className="student-option">
+      <span className="student-option-name">{student.full_name || 'Student'}</span>
+      {line ? <span className="student-option-class">{line}</span> : null}
+    </span>
+  );
+}
 
 export default function DashboardPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
   const [error, setError] = useState('');
   const [isRedirecting, setIsRedirecting] = useState(false);
+  const [isInactive, setIsInactive] = useState(false);
+
+  // Sibling picker: shown when one email or phone matches several students.
+  const [students, setStudents] = useState<StudentOption[]>([]);
+  const [studentId, setStudentId] = useState<number | null>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // Closing the popup ends the session, so the next person starts clean.
+  const closeInactive = useCallback(() => {
+    signOut({ redirect: false }).finally(() => router.push('/'));
+  }, [router]);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setIsMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  async function continueAsStudent() {
+    if (!studentId) return;
+    setIsSelecting(true);
+    try {
+      const data = await requestSso({ role: 'Student', student_id: studentId });
+      if (data.inactive) {
+        setIsInactive(true);
+        return;
+      }
+      if (data.refused || data.authorized !== true) throw new Error();
+      window.location.assign('/student');
+    } catch {
+      setError('Could not open the selected Student profile. Please sign in again.');
+    } finally {
+      setIsSelecting(false);
+    }
+  }
 
   useEffect(() => {
     // Wait for NextAuth session to resolve
@@ -76,21 +156,17 @@ export default function DashboardPage() {
     // login page and be sent to that dashboard unchecked. The second only
     // makes sense where the dashboard verifies it.
     //
-    // A 403 means the signed-in account does not hold this role. A 200 with no
-    // token means the role is genuine but its dashboard has not adopted the
-    // token yet — so redirect, as before, rather than locking those users out.
-    fetch('/api/sso-token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: userRole }),
-    })
-      .then(async res => {
-        if (!res.ok) return { refused: true, ambiguousStudent: userRole === 'Student' && res.status === 409 };
-        return res.json().catch(() => ({}));
-      })
-      .then((data: SsoResponse) => {
-        if (data.ambiguousStudent) {
-          setError('This contact matches multiple Student profiles. Please use your registered Student email or contact your administrator.');
+    // A 403 means the signed-in account does not hold this role, or is now
+    // inactive. A 200 with no token means the role is genuine but its
+    // dashboard has not adopted the token yet.
+    requestSso({ role: userRole })
+      .then((data) => {
+        if (data.inactive) {
+          setIsInactive(true);
+          return;
+        }
+        if (userRole === 'Student' && !data.refused && data.students?.length) {
+          setStudents(data.students);
           return;
         }
         if (userRole === 'Student' && !data.refused && data.authorized === true) {
@@ -124,18 +200,87 @@ export default function DashboardPage() {
       });
   }, [router, isRedirecting, session, status]);
 
+  if (isInactive) {
+    return <InactivePopup onClose={closeInactive} />;
+  }
+
   if (error) {
     return (
       <div className="flex flex-col justify-center items-center h-screen">
         <h1 className="text-2xl font-bold text-red-600">Access Denied</h1>
         <p className="text-gray-600 mt-2">{error}</p>
-        <button 
+        <button
           onClick={() => router.push('/')}
           className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
         >
           Go Back to Login
         </button>
       </div>
+    );
+  }
+
+  if (students.length) {
+    const selected = students.find((s) => s.student_id === studentId) ?? null;
+    return (
+      <main className="picker-page">
+        <form
+          className="card"
+          aria-labelledby="picker-heading"
+          onSubmit={(event) => { event.preventDefault(); void continueAsStudent(); }}
+        >
+          <h2 className="welcome-heading" id="picker-heading">Who is signing in?</h2>
+          <p className="welcome-sub">
+            This email or phone number is linked to more than one student.
+          </p>
+
+          <div className="field-group role-dropdown" ref={menuRef}>
+            <span>
+              Select Student <strong className="required-marker">*</strong>
+            </span>
+            <button
+              className={`select-box student-select ${isMenuOpen ? 'open' : ''}`}
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={isMenuOpen}
+              disabled={isSelecting}
+              onClick={() => setIsMenuOpen((open) => !open)}
+            >
+              <span className="select-label">
+                {selected
+                  ? <StudentLabel student={selected} />
+                  : <span className="is-placeholder">Choose a student</span>}
+              </span>
+              <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {isMenuOpen ? (
+              <div className="role-menu" role="listbox" aria-label="Students">
+                {students.map((student) => (
+                  <button
+                    key={student.student_id}
+                    className={`role-menu-option ${studentId === student.student_id ? 'selected' : ''}`}
+                    type="button"
+                    role="option"
+                    aria-selected={studentId === student.student_id}
+                    onClick={() => {
+                      setStudentId(student.student_id);
+                      setIsMenuOpen(false);
+                    }}
+                  >
+                    <StudentLabel student={student} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <button className="sign-in" type="submit" disabled={!studentId || isSelecting}>
+            {isSelecting ? <span className="loader" aria-hidden="true" /> : null}
+            <span>{isSelecting ? 'Please wait...' : 'Continue'}</span>
+          </button>
+        </form>
+      </main>
     );
   }
 

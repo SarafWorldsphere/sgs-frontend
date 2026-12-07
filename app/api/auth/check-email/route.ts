@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withClient } from "@/lib/db";
 import { getRoleMapping } from "@/lib/role-mapping";
+import { INACTIVE_ACCOUNT_MESSAGE, lookupAccount } from "@/lib/account-status";
 
 function isSafeIdentifier(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value);
@@ -35,22 +36,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const emailLower = email.trim().toLowerCase();
+    const { status } = await withClient((client) =>
+      lookupAccount(client, role, { email })
+    );
 
-    const result = await withClient(async (client) => {
-      return client.query(
-        `SELECT 1
-         FROM ${mapping.table}
-         WHERE LOWER(${mapping.emailColumn}::text) = $1
-         LIMIT 1`,
-        [emailLower]
-      );
-    });
-
-    if (result.rows.length === 0) {
+    if (status === "not_found") {
       return NextResponse.json({
         valid: false,
+        status,
         message: `No ${role} found with this email. Please contact your administrator.`,
+      });
+    }
+
+    // Inactive: stop here, before the Google chooser opens. No role cookie is
+    // set, so the Google callback refuses this login even if it is forced.
+    if (status === "inactive") {
+      return NextResponse.json({
+        valid: false,
+        status,
+        message: INACTIVE_ACCOUNT_MESSAGE,
       });
     }
 
@@ -58,6 +62,7 @@ export async function POST(request: NextRequest) {
     // Login activity will be inserted after Google authentication succeeds.
     const response = NextResponse.json({
       valid: true,
+      status,
       message: "User validated successfully",
     });
 

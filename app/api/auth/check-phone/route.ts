@@ -3,7 +3,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withClient } from '@/lib/db';
 import { getRoleMapping } from '@/lib/role-mapping';
-import { sendOtpSms } from '@/lib/nimbus-sms'; 
+import { sendOtpSms } from '@/lib/nimbus-sms';
+import { INACTIVE_ACCOUNT_MESSAGE, lookupAccount } from '@/lib/account-status';
 
 // Normalize phone number
 function normalizePhone(phone: string): string {
@@ -84,22 +85,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const placeholders = phoneValues.map((_, index) => `$${index + 1}`).join(', ');
-    const query = `
-      SELECT *
-      FROM ${table}
-      WHERE REGEXP_REPLACE(COALESCE(${phoneColumn}::text, ''), '[^0-9+]', '', 'g') IN (${placeholders})
-      LIMIT 1
-    `;
+    const { status } = await withClient((client) =>
+      lookupAccount(client, role, { phone })
+    );
 
-    const result = await withClient(async (client) => {
-      return await client.query(query, phoneValues);
-    });
-
-    if (result.rows.length === 0) {
+    if (status === 'not_found') {
       return NextResponse.json({
         valid: false,
+        status,
         message: `No ${role} found with this phone number. Please contact your administrator.`
+      });
+    }
+
+    // Inactive: no OTP is generated or sent.
+    if (status === 'inactive') {
+      return NextResponse.json({
+        valid: false,
+        status,
+        message: INACTIVE_ACCOUNT_MESSAGE
       });
     }
 
@@ -134,10 +137,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // No user record in the response: this endpoint is called before anyone has
+    // proved who they are, so it answers whether to continue and nothing more.
     return NextResponse.json({
       valid: true,
-      message: 'OTP sent successfully',
-      user: result.rows[0]
+      status,
+      message: 'OTP sent successfully'
     });
   } catch (error) {
     console.error('Phone validation error:', error);
