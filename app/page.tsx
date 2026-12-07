@@ -601,7 +601,7 @@ export default function Home() {
 
               <p className="administrator">
                 <ShieldIcon />
-                Don&apos;t have an account? <strong>Contact SWAIS administrator</strong>
+                Don&apos;t have an account? <strong>Please contact admin</strong>
               </p>
             </>
           ) : (
