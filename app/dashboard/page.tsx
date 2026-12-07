@@ -16,7 +16,13 @@ export const fetchCache = 'force-no-store';
 // decides now: it verifies the role for everyone, and returns a token only
 // where one is configured.
 
-type StudentOption = { student_id: number; full_name: string; class_name: string; section: string };
+type StudentOption = {
+  student_id: number;
+  full_name: string;
+  class_name: string;
+  section: string;
+  admission_no: string;
+};
 type SsoResponse = {
   refused?: boolean;
   inactive?: boolean;
@@ -89,7 +95,14 @@ export default function DashboardPage() {
     if (!studentId) return;
     setIsSelecting(true);
     try {
-      const data = await requestSso({ role: 'Student', student_id: studentId });
+      // Both identifiers go to the server, which forwards them in the
+      // handshake. The student backend keys the token on admission_no.
+      const chosen = students.find((s) => s.student_id === studentId);
+      const data = await requestSso({
+        role: 'Student',
+        student_id: studentId,
+        ...(chosen?.admission_no ? { admission_no: chosen.admission_no } : {}),
+      });
       if (data.inactive) {
         setIsInactive(true);
         return;

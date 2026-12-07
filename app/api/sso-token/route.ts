@@ -102,6 +102,13 @@ export async function POST(req: NextRequest) {
       role === 'Student' && Number.isInteger(body?.student_id) && body.student_id > 0
         ? (body.student_id as number)
         : null;
+    // The sibling's admission number, picked alongside student_id. Forwarded
+    // to the student backend so it can key the token on it; the backend still
+    // checks it belongs to the verified email/phone. Plain text, capped.
+    const rawAdmission = role === 'Student' && typeof body?.admission_no === 'string'
+      ? body.admission_no.trim()
+      : '';
+    const admissionNo = /^[A-Za-z0-9\-\/]{1,50}$/.test(rawAdmission) ? rawAdmission : null;
 
     // The identity comes from the signed session, never from the request body.
     // The page used to send whichever email it had to hand; anything the
@@ -144,6 +151,7 @@ export async function POST(req: NextRequest) {
           method: phone ? 'phone' : 'email',
           identifier: phone || email,
           ...(studentId ? { student_id: studentId } : {}),
+          ...(admissionNo ? { admission_no: admissionNo } : {}),
         }),
         cache: 'no-store',
         redirect: 'error',
@@ -160,6 +168,7 @@ export async function POST(req: NextRequest) {
           full_name: typeof s.full_name === 'string' ? s.full_name : '',
           class_name: s.class_name == null ? '' : String(s.class_name),
           section: s.section == null ? '' : String(s.section),
+          admission_no: s.admission_no == null ? '' : String(s.admission_no),
         }));
         return NextResponse.json({ students }, { headers });
       }
