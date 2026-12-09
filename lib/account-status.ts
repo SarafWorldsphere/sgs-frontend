@@ -67,6 +67,17 @@ function statusExpression(role: string): string | null {
   }
 }
 
+// sgs_users_masters holds both School Admin and Headmaster, told apart by
+// role_id. Match only rows of the selected role, so a phone or email shared by
+// an admin and a headmaster resolves to the right person (name, user id,
+// activity log), and an admin who picks Headmaster is told "not registered"
+// before an OTP is sent. The names are the ones the Admin and Headmaster
+// dashboards already require.
+const USERS_MASTER_ROLE_NAME: Record<string, string> = {
+  "School Admin": "admin",
+  Headmaster: "headmaster",
+};
+
 function isSafeIdentifier(identifier: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier);
 }
@@ -120,6 +131,15 @@ export async function lookupAccount(
     if (params.length === 0) return { status: "not_found", user: null };
     const placeholders = params.map((_, i) => `$${i + 1}`).join(", ");
     where = `REGEXP_REPLACE(COALESCE(t.${mapping.phoneColumn}::text, ''), '[^0-9+]', '', 'g') IN (${placeholders})`;
+  }
+
+  const roleName = USERS_MASTER_ROLE_NAME[role];
+  if (roleName) {
+    params.push(roleName);
+    where = `(${where}) AND EXISTS (
+      SELECT 1 FROM sgs_role_response r
+      WHERE r.role_id = t.role_id AND LOWER(BTRIM(r.role_name)) = $${params.length}
+    )`;
   }
 
   const result = await client.query(
