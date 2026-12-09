@@ -4,10 +4,30 @@ import { Pool } from 'pg';
 
 let pool: Pool | null = null;
 
+// SSL options inside DATABASE_URL override the `ssl` setting below: pg parses
+// the URL and its result wins. Since pg 8.x, `sslmode=require` means
+// "verify the certificate fully", which fails against RDS here with
+// SELF_SIGNED_CERT_IN_CHAIN — and a stale DATABASE_URL held by pm2's
+// environment brought it back after every restart. Stripping these
+// parameters makes the explicit `ssl` setting below the only one that applies,
+// whatever any environment or .env says.
+const SSL_URL_PARAMS = ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'ssl', 'uselibpqcompat'];
+
+function withoutSslParams(url: string): string {
+  try {
+    const parsed = new URL(url);
+    SSL_URL_PARAMS.forEach((p) => parsed.searchParams.delete(p));
+    return parsed.toString();
+  } catch {
+    return url; // not a parseable URL: leave it to pg to report
+  }
+}
+
 // Get or create the shared pool
 export function getPool(): Pool {
   if (!pool) {
-    const connectionString = process.env.DATABASE_URL;
+    const rawConnectionString = process.env.DATABASE_URL;
+    const connectionString = rawConnectionString ? withoutSslParams(rawConnectionString) : undefined;
     const poolConfig = connectionString
       ? { connectionString }
       : {
