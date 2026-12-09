@@ -343,7 +343,10 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         };
 
         token.phone = phoneUser.phone;
-        token.role = phoneUser.role;
+        // Google signIn has already verified this role against the account.
+        token.role = account.provider === "google"
+          ? (await cookies()).get("pending_login_role")?.value
+          : phoneUser.role;
       }
 
       return token;
