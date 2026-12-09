@@ -1,4 +1,5 @@
 import NextAuth, { CredentialsSignin } from "next-auth";
+import { encode } from "next-auth/jwt";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
 import { cookies } from "next/headers";
@@ -11,6 +12,13 @@ import { lookupAccount } from "@/lib/account-status";
 // redirect: false returns this code, and the page shows the inactive popup.
 class InactiveAccountError extends CredentialsSignin {
   code = "inactive";
+}
+
+const STAFF_SESSION_SECONDS = 8 * 60 * 60;
+const STUDENT_SESSION_SECONDS = 30 * 24 * 60 * 60;
+
+function sessionLifetime(role: unknown): number {
+  return role === "Student" ? STUDENT_SESSION_SECONDS : STAFF_SESSION_SECONDS;
 }
 
 function phoneLookupValues(phone: string): string[] {
@@ -50,8 +58,10 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
     process.env.AUTH_URL?.startsWith("https://") ??
     process.env.NODE_ENV === "production",
 
-  session: {
-    maxAge: 8 * 60 * 60,
+  // Set the cookie ceiling for students and apply each role's lifetime to the JWT.
+  session: { maxAge: STUDENT_SESSION_SECONDS },
+  jwt: {
+    encode: (params) => encode({ ...params, maxAge: sessionLifetime(params.token?.role) }),
   },
   providers: [
     Google({
@@ -356,7 +366,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
           ? token.role
           : undefined;
 
-      return session;
+      return { ...session, expires: new Date(Date.now() + sessionLifetime(token.role) * 1000).toISOString() };
     },
 
     authorized({ auth: session, request }) {
