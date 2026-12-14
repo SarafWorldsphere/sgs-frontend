@@ -5,6 +5,7 @@ import { signIn } from "next-auth/react";
 import { useSchool } from "@saraswati/tenant-kit";
 import { getDashboardUrl, getAllRoles } from '@/lib/role-mapping';
 import { LoginSurface } from "./layouts";
+import { SSS_STUDENT_TENANT } from "@/lib/student-identifiers";
 const LOGIN_ROLE_FEATURES: Record<string, string> = {
   "School Admin": "admin",
   Headmaster: "headmaster",
@@ -257,12 +258,13 @@ export default function Home() {
 
     sessionStorage.setItem('dashboardRedirectUrl', dashboardUrl);
 
+    const needsStudentSelection = selectedRole === "Student" && school.tenantId === SSS_STUDENT_TENANT;
     if (loginMethod === "email") {
       // EMAIL LOGIN: Trigger Google SSO
       sessionStorage.setItem('userEmail', email.trim());
       sessionStorage.removeItem('userPhone');
       
-      if (process.env.NODE_ENV === 'development') {
+      if (process.env.NODE_ENV === 'development' && !needsStudentSelection) {
         window.location.href = dashboardUrl;
         return;
       }
@@ -276,6 +278,10 @@ export default function Home() {
       // PHONE LOGIN: User verified via OTP.
       sessionStorage.setItem('userPhone', phone.trim());
       sessionStorage.removeItem('userEmail');
+      if (needsStudentSelection) {
+        window.location.assign('/dashboard');
+        return;
+      }
       
       try {
         // Fetch an SSO token to securely pass the login state to the external staging server

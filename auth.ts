@@ -1,9 +1,10 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import Credentials from "next-auth/providers/credentials";
+import { headers } from "next/headers";
 import { withClient } from "@/lib/db";
 import { getRoleMapping } from "@/lib/role-mapping";
-import { studentAccessSql } from "@/lib/student-identifiers";
+import { SSS_STUDENT_TENANT, studentAccessSql, studentPhoneVariants } from "@/lib/student-identifiers";
 
 function phoneLookupValues(phone: string): string[] {
   const cleaned = phone.replace(/[\s\-\(\)\.]/g, "");
@@ -51,52 +52,46 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
           !isSafeIdentifier(mapping.nameColumn)
         ) return null;
 
-        const phoneValues = phoneLookupValues(phone);
+        const sssStudent = role === "Student" && (await headers()).get("x-saraswati-tenant-id") === SSS_STUDENT_TENANT;
+        const phoneValues = sssStudent ? studentPhoneVariants(phone) : phoneLookupValues(phone);
+        const stripPhonePattern = sssStudent ? "[^0-9]" : "[^0-9+]";
         if (phoneValues.length === 0) return null;
 
         return withClient(async (client) => {
-          await client.query("BEGIN");
-          try {
-            const otpResult = await client.query(
-              `SELECT phone FROM otp_verifications
-               WHERE phone = $1 AND otp = $2 AND expires_at > NOW()
-               FOR UPDATE`,
-              [phone, otp]
-            );
-            if (otpResult.rows.length === 0) {
-              await client.query("ROLLBACK");
-              return null;
-            }
-
-            const placeholders = phoneValues.map((_, index) => `$${index + 1}`).join(", ");
-            const userResult = await client.query(
-              `SELECT * FROM ${mapping.table}
-               WHERE REGEXP_REPLACE(COALESCE(${mapping.phoneColumn}::text, ''), '[^0-9+]', '', 'g') IN (${placeholders})
-               ${studentAccessSql(role)}
-               LIMIT 1`,
-              phoneValues
-            );
-            if (userResult.rows.length === 0) {
-              await client.query("ROLLBACK");
-              return null;
-            }
-
-            await client.query("DELETE FROM otp_verifications WHERE phone = $1", [phone]);
-            await client.query("COMMIT");
-
-            const user = userResult.rows[0];
-            const id = user.user_id || user.teacher_id || user.student_id || phone;
-            return {
-              id: String(id),
-              name: user[mapping.nameColumn] || user.full_name || user.name || phone,
-              email: user.email || user.email_id || user.student_email || null,
-              phone: user[mapping.phoneColumn] || phone,
-              role,
-            };
-          } catch (error) {
-            await client.query("ROLLBACK");
-            throw error;
+          const otpResult = await client.query(
+            `SELECT phone FROM otp_verifications
+             WHERE phone = $1 AND otp = $2 AND role = $3 AND expires_at > NOW()
+             FOR UPDATE`,
+            [phone, otp, role]
+          );
+          if (otpResult.rows.length === 0) {
+            return null;
           }
+
+          const placeholders = phoneValues.map((_, index) => `$${index + 1}`).join(", ");
+          const userResult = await client.query(
+            `SELECT * FROM ${mapping.table}
+             WHERE REGEXP_REPLACE(COALESCE(${mapping.phoneColumn}::text, ''), '${stripPhonePattern}', '', 'g') IN (${placeholders})
+             ${studentAccessSql(role)}
+             ${role === "Student" ? "AND COALESCE(is_active, true) AND COALESCE(record_status, 'Active') = 'Active'" : ""}
+             LIMIT 1`,
+            phoneValues
+          );
+          if (userResult.rows.length === 0) {
+            return null;
+          }
+
+          await client.query("DELETE FROM otp_verifications WHERE phone = $1 AND role = $2", [phone, role]);
+
+          const user = userResult.rows[0];
+          const id = user.user_id || user.teacher_id || user.student_id || phone;
+          return {
+            id: String(id),
+            name: user[mapping.nameColumn] || user.full_name || user.name || phone,
+            email: user.email || user.email_id || user.student_email || null,
+            phone: role === "Student" ? phone : String(user[mapping.phoneColumn] || phone),
+            role,
+          };
         });
       },
     }),
@@ -116,18 +111,30 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
 
       return isVerified && email.endsWith("@gmail.com");
     },
-    jwt({ token, user }) {
+    async jwt({ token, user, account, profile }) {
       if (user) {
         const phoneUser = user as typeof user & { phone?: string; role?: string };
         token.phone = phoneUser.phone;
         token.role = phoneUser.role;
       }
+      if (account) {
+        delete token.studentLogin;
+        const tenantId = (await headers()).get("x-saraswati-tenant-id");
+        if (tenantId && account.provider === "google" && profile?.email_verified === true &&
+            typeof profile.email === "string") {
+          token.studentLogin = { tenantId, method: "email", identifier: profile.email.trim().toLowerCase() };
+        } else if (tenantId && account.provider === "phone-otp" && token.role === "Student" &&
+                   typeof token.phone === "string") {
+          token.studentLogin = { tenantId, method: "phone", identifier: token.phone };
+        }
+      }
       return token;
     },
     session({ session, token }) {
-      const sessionUser = session.user as typeof session.user & { phone?: string; role?: string };
+      const sessionUser = session.user as typeof session.user & { phone?: string; role?: string; studentLogin?: unknown };
       sessionUser.phone = typeof token.phone === "string" ? token.phone : undefined;
       sessionUser.role = typeof token.role === "string" ? token.role : undefined;
+      sessionUser.studentLogin = token.studentLogin;
       return session;
     },
     authorized({ auth: session, request }) {

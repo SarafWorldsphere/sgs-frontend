@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     // has to be a yes or a no and nothing else. It previously selected the
     // whole row and returned it to the browser, which handed every column of
     // a matching record to anyone who guessed an email address.
-    const query = `SELECT 1 FROM ${table} WHERE ${emailColumn} = $1${studentAccessSql(role)} LIMIT 1`;
+    const query = `SELECT 1 FROM ${table} WHERE ${role === "Student" ? "LOWER(BTRIM(" + emailColumn + "))" : emailColumn} = $1${studentAccessSql(role)}${role === "Student" ? " AND COALESCE(is_active, true) AND COALESCE(record_status, 'Active') = 'Active'" : ""} LIMIT 1`;
     console.log('Query:', query, 'Email:', emailLower);
 
     // Use withClient for automatic connection management

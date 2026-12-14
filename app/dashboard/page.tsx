@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { InsideSurface } from '../layouts';
+import { InsideSurface, LoginSurface } from '../layouts';
 import { STUDENT_ACCESS_DENIED } from '@/lib/student-identifiers';
 
 // Disable all forms of prerendering for this page
@@ -25,11 +25,40 @@ const ROLE_DASHBOARD_MAP: Record<string, string> = {
 // verified at all. The server decides now: it verifies the role for everyone,
 // and returns a token only where one is configured.
 
+type StudentOption = { student_id: string; full_name: string; class_name: string; section: string | null };
+
 export default function DashboardPage() {
   const router = useRouter();
   const { data: session, status } = useSession();
   const [error, setError] = useState('');
   const [isRedirecting, setIsRedirecting] = useState(false);
+
+  const [students, setStudents] = useState<StudentOption[] | null>(null);
+  const [selectedStudent, setSelectedStudent] = useState("");
+  const [selectionError, setSelectionError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function openStudentDashboard() {
+    setSaving(true);
+    setSelectionError("");
+    try {
+      const destination = new URL(process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "/student", window.location.origin);
+      if (destination.hostname !== window.location.hostname || destination.protocol !== window.location.protocol) {
+        throw new Error("The Student dashboard must use the same hostname and scheme as this login.");
+      }
+      const res = await fetch("/api/student-selection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId: selectedStudent }),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || "Could not select this student.");
+      window.location.assign(destination);
+    } catch (err) {
+      setSelectionError(err instanceof Error ? err.message : "Could not open the dashboard.");
+      setSaving(false);
+    }
+  }
 
   useEffect(() => {
     // Wait for NextAuth session to resolve
@@ -89,39 +118,64 @@ export default function DashboardPage() {
     // A 403 means the signed-in account does not hold this role. A 200 with no
     // token means the role is genuine but its dashboard has not adopted the
     // token yet â€” so redirect, as before, rather than locking those users out.
-    fetch('/api/sso-token', {
+    async function startRedirect() {
+      if (userRole === "Student") {
+        const selection = await fetch("/api/student-selection", { cache: "no-store" });
+        const data = await selection.json();
+        if (!selection.ok) throw new Error(data.error || STUDENT_ACCESS_DENIED);
+        if (data.enabled) {
+          const options = Array.isArray(data.students) ? data.students as StudentOption[] : [];
+          if (!options.length) throw new Error(STUDENT_ACCESS_DENIED);
+          setStudents(options);
+          return;
+        }
+      }
+      const res = await fetch('/api/sso-token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: userRole }),
-    })
-      .then(async res => {
-        if (res.status === 403 || res.status === 401) return { refused: true };
-        return res.json().catch(() => ({}));
-      })
-      .then((data: { refused?: boolean; access_token?: string }) => {
-        if (!data.refused && data.access_token) {
-          window.location.href = `${targetUrl}?token=${encodeURIComponent(data.access_token)}`;
-          return;
-        }
-        if (!data.refused) {
-          // Authorised, but this dashboard does not take a token yet.
-          window.location.href = targetUrl;
-          return;
-        }
-        // isRedirecting deliberately stays true. It is a dependency of this
-        // effect, so clearing it re-runs the effect, which asks again, is
-        // refused again, and clears it again â€” an endless retry against
-        // /api/sso-token for as long as the page is open. Leaving it set
-        // makes the guard at the top stop the second pass.
-        setError(
-          userRole === 'Student' ? STUDENT_ACCESS_DENIED : 'Your account is not authorised for the selected role. ' +
-          'Please choose the correct role, or contact your administrator.'
-        );
-      })
-      .catch(() => {
-        setError('Could not complete sign-in. Please try again.');
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(userRole === "Student" ? STUDENT_ACCESS_DENIED : "Could not complete sign-in.");
+      if (data.access_token) {
+        const destination = new URL(targetUrl, window.location.origin);
+        destination.searchParams.set("token", data.access_token);
+        window.location.assign(destination);
+      } else {
+        window.location.assign(targetUrl);
+      }
+    }
+
+    startRedirect().catch((err) => setError(err instanceof Error ? err.message : "Could not complete sign-in."));
   }, [router, isRedirecting, session, status]);
+
+  if (students) {
+    return (
+      <LoginSurface>
+        <form onSubmit={(event) => { event.preventDefault(); void openStudentDashboard(); }}
+          style={{ display: "grid", gap: "14px", textAlign: "left" }}>
+          <h2>Select a student</h2>
+          <label htmlFor="student-profile">Student name, class and section</label>
+          <select id="student-profile" value={selectedStudent} required disabled={saving}
+            onChange={(event) => setSelectedStudent(event.target.value)}
+            style={{ padding: "12px", border: "1px solid #a8afc3", borderRadius: "8px" }}>
+            <option value="">Choose a student</option>
+            {students.map((student) => (
+              <option key={student.student_id} value={student.student_id}>
+                {student.full_name} ? {student.class_name} ? {student.section || "No section"}
+              </option>
+            ))}
+          </select>
+          {selectionError && <p role="alert">{selectionError}</p>}
+          <button type="submit" disabled={!selectedStudent || saving}
+            style={{ padding: "12px", background: "#4338a8", color: "white", borderRadius: "8px", opacity: !selectedStudent || saving ? 0.55 : 1 }}>
+            {saving ? "Opening dashboard..." : "Continue"}
+          </button>
+          <a href="/" style={{ textAlign: "center" }}>Back to login</a>
+        </form>
+      </LoginSurface>
+    );
+  }
 
   if (error) {
     return (

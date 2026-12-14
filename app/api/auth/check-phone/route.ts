@@ -7,7 +7,9 @@ import { headers } from "next/headers";
 import { withClient } from "@/lib/db";
 import { getRoleMapping } from "@/lib/role-mapping";
 import {
+  SSS_STUDENT_TENANT,
   studentAccessSql,
+  studentPhoneVariants,
   STUDENT_ACCESS_DENIED
 } from "@/lib/student-identifiers";
 import { sendOtpSms } from "@/lib/nimbus-sms";
@@ -20,11 +22,11 @@ function normalizePhone(phone: string): string {
 }
 
 // Validate phone number
-function isValidPhone(phone: string): boolean {
+function isValidPhone(phone: string, allowInternationalPrefix: boolean): boolean {
   const cleaned = normalizePhone(phone);
 
   const isIndianMobile = /^[6-9]\d{9}$/.test(cleaned);
-  const isGenericPhone = /^[0-9]{10,15}$/.test(cleaned);
+  const isGenericPhone = (allowInternationalPrefix ? /^\+?[0-9]{10,15}$/ : /^[0-9]{10,15}$/).test(cleaned);
 
   return isIndianMobile || isGenericPhone;
 }
@@ -83,9 +85,12 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate phone number
-    const phoneValues = phoneLookupValues(phone);
+    const tenantId = (await headers()).get("x-saraswati-tenant-id");
+    const sssStudent = role === "Student" && tenantId === SSS_STUDENT_TENANT;
+    const phoneValues = sssStudent ? studentPhoneVariants(phone) : phoneLookupValues(phone);
+    const stripPhonePattern = sssStudent ? "[^0-9]" : "[^0-9+]";
 
-    if (phoneValues.length === 0 || !isValidPhone(phone)) {
+    if (phoneValues.length === 0 || !isValidPhone(phone, sssStudent)) {
       return NextResponse.json(
         {
           valid: false,
@@ -116,15 +121,16 @@ export async function POST(request: NextRequest) {
       .join(", ");
 
     const query = `
-      SELECT *
+      SELECT ${sssStudent ? "1" : "*"}
       FROM ${table}
       WHERE REGEXP_REPLACE(
         COALESCE(${phoneColumn}::text, ''),
-        '[^0-9+]',
+        '${stripPhonePattern}',
         '',
         'g'
       ) IN (${placeholders})
       ${studentAccessSql(role)}
+      ${role === "Student" ? "AND COALESCE(is_active, true) AND COALESCE(record_status, 'Active') = 'Active'" : ""}
       LIMIT 1
     `;
 
@@ -164,13 +170,6 @@ export async function POST(request: NextRequest) {
       );
     });
 
-    // Resolve current tenant from trusted middleware header
-    const requestHeaders = await headers();
-
-    const tenantId = requestHeaders.get(
-      "x-saraswati-tenant-id"
-    );
-
     if (!tenantId) {
       throw new Error(
         "Tenant ID is missing from the request."
@@ -192,11 +191,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Send tenant-specific OTP SMS through Nimbus
-    const smsResult = await sendOtpSms(
-      phone.trim(),
-      otp,
-      schoolName
-    );
+    const localOtp = process.env.NODE_ENV === "development" && process.env.SSS_LOCAL_OTP === "1";
+    const smsResult = localOtp
+      ? { success: false }
+      : await sendOtpSms(phone.trim(), otp, schoolName);
 
     // Local development fallback
     if (
@@ -210,7 +208,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         valid: true,
         message: "OTP generated (check the server terminal)",
-        user: result.rows[0]
+        ...(sssStudent ? {} : { user: result.rows[0] })
       });
     }
 
@@ -229,7 +227,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       valid: true,
       message: "OTP sent successfully",
-      user: result.rows[0]
+      ...(sssStudent ? {} : { user: result.rows[0] })
     });
 
   } catch (error) {

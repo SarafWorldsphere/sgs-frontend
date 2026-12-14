@@ -1,4 +1,6 @@
 import { signOut } from "@/auth";
+import { cookies } from "next/headers";
+import { STUDENT_SELECTION_COOKIE } from "@/lib/student-selection";
 
 /**
  * The one place that actually ends a session.
@@ -14,5 +16,6 @@ import { signOut } from "@/auth";
  * does is log somebody out, which is the safe direction to fail in.
  */
 export async function GET() {
+  (await cookies()).delete(STUDENT_SELECTION_COOKIE);
   await signOut({ redirectTo: "/" });
 }

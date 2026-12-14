@@ -1,0 +1,7 @@
+# SSS Student Selection
+
+1. Use a disposable local Saraswati database and a hostname registered to the SSS tenant, such as `sss.localhost`. Run the login and Student apps on the same hostname. Different local ports are supported. Configure the Student API to allow the frontend origin, and keep all three services on the same scheme.
+2. Set the same randomly generated `STUDENT_SELECTION_SECRET` of at least 32 bytes in the login portal and the Student API. Keep it server-side. Set `AUTH_URL` to the login origin, `NEXT_PUBLIC_STUDENT_DASHBOARD_URL` to the Student frontend, and the Student frontend's `NEXT_PUBLIC_API_BASE_URL` to the local Student API. Configure a Google OAuth callback for the local login origin and an approved SMS test configuration for OTP.
+3. Seed two active SSS student rows with the same test email and phone and separate admission and roll numbers. Where the original unique email index is present, first apply Student API migration `005_allow_sss_shared_student_email.sql` to the local database.
+4. Sign in as Student with Google, then separately with phone OTP. Each flow should show only students sharing the verified contact. Select each student in turn and check the profile name, admission number, roll number, class and section.
+5. Try a student ID outside the verified contact and verify that the selection request is rejected. Refresh after selecting and check that the profile stays on the selected student. Sign out and verify that the selection is cleared.
