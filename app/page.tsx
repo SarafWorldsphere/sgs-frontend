@@ -207,9 +207,10 @@ export default function Home() {
     ? school.languages.enabled
     : [defaultLanguage];
   const languageNames = school.languages?.names ?? {};
-  const isSssTestSchool = school.tenantId === "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  // Which roles a school offers comes from platform.tenant_features
+  // (feature_key = admin / headmaster / faculty / student / parent). No row
+  // means the role is shown; enabled = false hides it for that school.
   const roles = getAllRoles().filter((role) => {
-    if (isSssTestSchool && (role === "Student" || role === "Parent")) return false;
     const feature = LOGIN_ROLE_FEATURES[role];
     if (!feature) return false;
     return school.features?.[feature] !== false;
