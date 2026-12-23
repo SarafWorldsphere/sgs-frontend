@@ -13,6 +13,7 @@ export type RoleMapping = {
 // the login app is served from — never a hardcoded server address.
 const dashboardUrls = {
   schoolAdmin: process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "/admin/students",
+  principalAdmin: process.env.NEXT_PUBLIC_PRINCIPAL_ADMIN_DASHBOARD_URL || "/principal-admin/admin/students",
   headmaster: process.env.NEXT_PUBLIC_HEADMASTER_DASHBOARD_URL || "/headmaster",
   faculty: process.env.NEXT_PUBLIC_FACULTY_DASHBOARD_URL || "/faculty/dashboard",
   student: process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "/student",
@@ -27,6 +28,17 @@ const ROLE_MAPPING: Record<string, RoleMapping> = {
     phoneColumn: "mobile_no",
     nameColumn: "full_name",
     dashboardUrl: dashboardUrls.schoolAdmin
+  },
+  // Same people table and the same Admin dashboard as School Admin. What makes
+  // someone a Principal Admin is their stored role ('principal admin'), which
+  // studentAccessSql (lib/student-identifiers) checks at sign-in and the Admin app checks again when it
+  // issues the token — the dropdown choice alone grants nothing.
+  "Principal Admin": {
+    table: "users_masters",
+    emailColumn: "email_id",
+    phoneColumn: "mobile_no",
+    nameColumn: "full_name",
+    dashboardUrl: dashboardUrls.principalAdmin
   },
   "Headmaster": {
     table: "users_masters",
