@@ -40,6 +40,12 @@ function resolveTarget(role: string | undefined): SsoTarget {
       const url = process.env.SGS_ADMIN_SSO_URL;
       return url ? { url } : null;
     }
+    // Its own app (sgs-principal-admin), a copy of Admin with modify and
+    // delete on. It mints its token only for a stored role of 'principal admin'.
+    case 'Principal Admin': {
+      const url = process.env.SGS_PRINCIPAL_ADMIN_SSO_URL;
+      return url ? { url } : null;
+    }
     // Headmaster tokens are issued by Planner and sent to the Headmaster
     // callback; the shared login app never signs a Planner token itself.
     case 'Headmaster': {

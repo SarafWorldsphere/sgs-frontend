@@ -8,6 +8,8 @@ import { postHeadmasterSsoToken } from '@/lib/headmaster-sso';
 import { LoginSurface } from "./layouts";
 const LOGIN_ROLE_FEATURES: Record<string, string> = {
   "School Admin": "admin",
+  // The same Admin module, so the same school feature switch.
+  "Principal Admin": "admin",
   Headmaster: "headmaster",
   Faculty: "faculty",
   Student: "student",
@@ -16,6 +18,8 @@ const LOGIN_ROLE_FEATURES: Record<string, string> = {
 
 const LOGIN_ROLE_LABELS: Record<string, string> = {
   "School Admin": "module.admin",
+  // A school with no label for this key shows the role name itself.
+  "Principal Admin": "module.principalAdmin",
   Headmaster: "module.headmaster",
   Faculty: "module.faculty",
   Student: "module.student",
@@ -117,6 +121,7 @@ function ArrowRightIcon() {
 
 const ROLE_DASHBOARD_MAP: Record<string, string> = {
   "School Admin": process.env.NEXT_PUBLIC_SCHOOL_ADMIN_DASHBOARD_URL || "https://staging.sgs.swais.in/admin/students",
+  "Principal Admin": process.env.NEXT_PUBLIC_PRINCIPAL_ADMIN_DASHBOARD_URL || "/principal-admin/admin/students",
   "Headmaster":    process.env.NEXT_PUBLIC_HEADMASTER_DASHBOARD_URL || "https://staging.sgs.swais.in/headmaster",
   "Faculty":       process.env.NEXT_PUBLIC_FACULTY_DASHBOARD_URL || "https://staging.sgs.swais.in/faculty/dashboard",
   "Student":       process.env.NEXT_PUBLIC_STUDENT_DASHBOARD_URL || "https://staging.sgs.swais.in/student",
