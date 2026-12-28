@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useSchool } from "@saraswati/tenant-kit";
 import { schoolLogo } from "@saraswati/tenant-kit";
+import { DEFAULT_LOGIN_BACKGROUND, schoolAsset } from "@/lib/school-assets";
 
 export function ImageLeftLogin({ children }: { children: ReactNode }) {
   const school = useSchool();
@@ -17,7 +18,16 @@ export function ImageLeftLogin({ children }: { children: ReactNode }) {
           <div className="gold-divider" aria-hidden="true" />
           {school.place ? <p className="tagline">{school.place}</p> : null}
         </div>
-        <img className="campus-art" src="/assets/campus-hero.png" alt="" />
+        {/* The school's own picture from S3; the shared one if it has none. */}
+        <img
+          className="campus-art"
+          src={schoolAsset(school.tenantId, "images/login-bg.png")}
+          alt=""
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (!img.src.endsWith(DEFAULT_LOGIN_BACKGROUND)) img.src = DEFAULT_LOGIN_BACKGROUND;
+          }}
+        />
         <div className="sky-shape bottom-shape" />
       </section>
       <section className="form-panel">
