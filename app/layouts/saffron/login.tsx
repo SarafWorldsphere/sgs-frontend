@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useSchool } from "@saraswati/tenant-kit";
+import { schoolAsset } from "@/lib/school-assets";
 
 export function SaffronLogin({ children }: { children: ReactNode }) {
   const school = useSchool();
@@ -10,17 +11,31 @@ export function SaffronLogin({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     const slug = school.slug;
+    // The school's panel from S3 first, then a panel committed in this app
+    // (older schools), then the shared default.
+    const sources = [
+      schoolAsset(school.tenantId, "login/panel.html"),
+      `/login/${slug}-login.html`,
+      "/login/default.html",
+    ];
     (async () => {
-      const named = await fetch(`/login/${slug}-login.html`);
-      const response = named.ok ? named : await fetch("/login/default.html");
-      if (!response.ok || cancelled) return;
+      let response: Response | null = null;
+      for (const url of sources) {
+        try {
+          const r = await fetch(url);
+          if (r.ok) { response = r; break; }
+        } catch {
+          // S3 unreachable or blocked by CORS: try the next source.
+        }
+      }
+      if (!response || cancelled) return;
       const text = await response.text();
       if (!cancelled) setHtml(text);
     })();
     return () => {
       cancelled = true;
     };
-  }, [school.slug]);
+  }, [school.slug, school.tenantId]);
 
   return (
     <main className="login-page saffron-login">
