@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useSchool } from "@saraswati/tenant-kit";
-import { getDashboardUrl, getAllRoles } from '@/lib/role-mapping';
+import { getDashboardUrl, getRoleMapping } from '@/lib/role-mapping';
 import { postHeadmasterSsoToken } from '@/lib/headmaster-sso';
 import { LoginSurface } from "./layouts";
 const LOGIN_ROLE_FEATURES: Record<string, string> = {
@@ -210,12 +210,16 @@ export default function Home() {
   // Which roles a school offers comes from platform.tenant_features
   // (feature_key = admin / headmaster / faculty / student / parent). No row
   // means the role is shown; enabled = false hides it for that school.
-  const roles = getAllRoles().filter((role) => {
-    const feature = LOGIN_ROLE_FEATURES[role];
-    if (!feature) return false;
-    return school.features?.[feature] !== false;
-  });
+const [databaseRoles, setDatabaseRoles] = useState<string[]>([]);
 
+const roles = databaseRoles.filter((role) => {
+  if (!getRoleMapping(role)) return false;
+
+  const feature = LOGIN_ROLE_FEATURES[role];
+  if (!feature) return false;
+
+  return school.features?.[feature] !== false;
+});
   const [loginMethod, setLoginMethod] = useState<"email" | "phone">("email");
   const [selectedLanguage, setSelectedLanguage] = useState(defaultLanguage);
   const [selectedRole, setSelectedRole] = useState("Select your role");
@@ -234,6 +238,48 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false);
   const [message, setMessage] = useState("");
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+  const controller = new AbortController();
+
+  async function fetchRoles() {
+    try {
+      const response = await fetch('/api/roles', {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to fetch roles');
+      }
+
+      const data = await response.json();
+
+      const roleNames = Array.isArray(data.roles)
+        ? data.roles
+            .map((item: { role_name?: string }) => item.role_name)
+            .filter(
+              (name: unknown): name is string =>
+                typeof name === 'string' && name.trim() !== ''
+            )
+        : [];
+
+      setDatabaseRoles(roleNames);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        return;
+      }
+
+      console.error('Error loading roles:', error);
+      setDatabaseRoles([]);
+    }
+  }
+
+  fetchRoles();
+
+  return () => controller.abort();
+}, []);
 
   // NEW: OTP State Management
   const [isOtpStep, setIsOtpStep] = useState(false);
